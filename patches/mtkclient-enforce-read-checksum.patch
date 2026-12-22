@@ -1,0 +1,33 @@
+diff --git a/mtkclient/Library/DA/legacy/dalegacy_lib.py b/mtkclient/Library/DA/legacy/dalegacy_lib.py
+index 8786f0f..fb30962 100644
+--- a/mtkclient/Library/DA/legacy/dalegacy_lib.py
++++ b/mtkclient/Library/DA/legacy/dalegacy_lib.py
+@@ -1200,6 +1200,7 @@ class DALegacy(metaclass=LogBase):
+             worker.start()
+             bytestoread = length
+             curpos = 0
++            bad = []
+             while bytestoread > 0:
+                 size = bytestoread
+                 if bytestoread > packetsize:
+@@ -1209,7 +1210,9 @@ class DALegacy(metaclass=LogBase):
+                 bytestoread -= size
+                 curpos += size
+                 checksum = unpack(">H", self.usbread(2))[0]
+-                self.debug("Checksum: %04X" % checksum)
++                if sum(tmp[:size]) & 0xFFFF != checksum:
++                    bad.append(addr + curpos - size)
++                    self.error("CHECKSUM MISMATCH in block at 0x%X" % bad[-1])
+                 self.usbwrite(self.Rsp.ACK)
+                 if display:
+                     pg.update(len(tmp))
+@@ -1217,6 +1220,9 @@ class DALegacy(metaclass=LogBase):
+                 pg.done()
+             rq.put(None)
+             worker.join(60)
++            if bad:  # keep it for analysis, but never under the expected name
++                os.replace(filename, filename + ".bad")
++                return False
+             return True
+         else:
+             buffer = bytearray()

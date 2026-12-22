@@ -1,0 +1,8 @@
+# Device dumps: contain IMEI/calibration/user data, never commit
+/backup/
+# Third-party tool checkouts
+/tools/mtkclient/
+/tools/venv/
+/tools/twrp-7.1/
+/out/
+/kernel-src/
