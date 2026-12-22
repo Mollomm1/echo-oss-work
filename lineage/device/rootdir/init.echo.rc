@@ -11,3 +11,41 @@ on post-fs-data
     # Colour calibration (LineageOS hardware class)
     chown system system /sys/devices/platform/mtk_disp_mgr.0/rgb
     chmod 0660 /sys/devices/platform/mtk_disp_mgr.0/rgb
+
+# The media services with the groups they have on the stock system. The stock camera and video libraries
+# in them open /dev/MTK_SMI (group media) to reserve memory bandwidth. init keeps the first definition of a
+# service, so these replace the ones in /system/etc/init.
+service audioserver /system/bin/audioserver
+    class main
+    user audioserver
+    group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct system
+    ioprio rt 4
+    writepid /dev/cpuset/foreground/tasks
+
+service cameraserver /system/bin/cameraserver
+    class main
+    user cameraserver
+    group audio camera input drmrpc media system
+    ioprio rt 4
+    writepid /dev/cpuset/foreground/tasks
+
+service mediacodec /system/bin/mediacodec
+    class main
+    user mediacodec
+    group camera drmrpc mediadrm audio media system
+    ioprio rt 4
+    writepid /dev/cpuset/foreground/tasks
+
+service media /system/bin/mediaserver
+    class main
+    user media
+    group audio camera inet net_bt net_bt_admin net_bw_acct drmrpc mediadrm system
+    ioprio rt 4
+    writepid /dev/cpuset/foreground/tasks
+
+service mediadrm /system/bin/mediadrmserver
+    class main
+    user media
+    group mediadrm drmrpc system
+    ioprio rt 4
+    writepid /dev/cpuset/foreground/tasks

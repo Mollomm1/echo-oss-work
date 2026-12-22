@@ -69,6 +69,9 @@ BOARD_RIL_CLASS := ../../../$(MTK_COMMON_PATH)/ril
 BOARD_SECCOMP_POLICY := $(MTK_COMMON_PATH)/seccomp
 BOARD_SEPOLICY_DIRS := $(MTK_COMMON_PATH)/sepolicy
 TARGET_PROVIDES_LIBLIGHT := true
+# LineageOS's charger library plus a correction of the battery voltage
+WITH_CM_CHARGER := false
+BOARD_HAL_STATIC_LIBRARIES := libhealthd.V4701_FR1
 BOARD_HAVE_BLUETOOTH := true
 # camera, media and their libraries come from the stock system
 USE_CAMERA_STUB := true

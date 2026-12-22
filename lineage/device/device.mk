@@ -50,8 +50,9 @@ PRODUCT_PACKAGES += \
 
 # What the phone has. Stock also announces a gyroscope, but there is none, nor a compass or step counter;
 # the fingerprint reader has no open driver.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/handheld_core_hardware.xml:system/etc/permissions/handheld_core_hardware.xml
 PRODUCT_COPY_FILES += $(foreach f, \
-    handheld_core_hardware \
     android.hardware.audio.low_latency \
     android.hardware.bluetooth \
     android.hardware.bluetooth_le \

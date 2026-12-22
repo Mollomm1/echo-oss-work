@@ -1,0 +1,55 @@
+# Corrections to stock libraries, which were built for Android 7.0 and have to work with 7.1.
+# scripts/extract_blobs.py applies them and stops if the old bytes are not in place.
+# scripts/check_object_sizes.py finds the places of the first two kinds.
+# file, offset, old bytes, new bytes
+
+# android::Surface needs 1824 instead of 1792 bytes in 7.1 (64-bit: 3560 instead of 3536). The stock code
+# reserves the old size, so the constructor of 7.1 damaged the object behind it, and the camera service crashed
+# when the camera changed from photo to video. (mov r0/w0/w22, #size)
+lib/libcamera_client.so 0x2603a 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x53ad6 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x547f2 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x5a23a 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x5d58a 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x5e268 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x61708 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x6a274 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x6b270 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x71afc 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x83a02 4ff4e060 4ff4e460
+lib/libcameraservice.so 0x83b82 4ff4e060 4ff4e460
+lib64/libcamera_client.so 0x2fb88 16ba8152 16bd8152
+lib64/libcameraservice.so 0x64644 00ba8152 00bd8152
+lib64/libcameraservice.so 0x65a20 00ba8152 00bd8152
+lib64/libcameraservice.so 0x6def0 00ba8152 00bd8152
+lib64/libcameraservice.so 0x72efc 00ba8152 00bd8152
+lib64/libcameraservice.so 0x73f1c 00ba8152 00bd8152
+lib64/libcameraservice.so 0x78168 00ba8152 00bd8152
+lib64/libcameraservice.so 0x83f70 00ba8152 00bd8152
+lib64/libcameraservice.so 0x85728 00ba8152 00bd8152
+lib64/libcameraservice.so 0x8ecb8 00ba8152 00bd8152
+lib64/libcameraservice.so 0xa9484 00ba8152 00bd8152
+lib64/libcameraservice.so 0xa96c8 00ba8152 00bd8152
+
+# The same for android::GraphicBufferMapper: 16 instead of 8 bytes. (orr w0, wzr, #size)
+vendor/lib64/libRSDriver_mtk.so 0x47dd4 e0031d32 e0031c32
+vendor/lib64/libRSDriver_mtk.so 0x4894c e0031d32 e0031c32
+vendor/lib64/libRSDriver_mtk.so 0x48b74 e0031d32 e0031c32
+vendor/lib64/libRSDriver_mtk.so 0x48c90 e0031d32 e0031c32
+vendor/lib64/libcam.client.so 0x1a9d8 e0031d32 e0031c32
+vendor/lib64/libcam.client.so 0x1acf4 e0031d32 e0031c32
+vendor/lib64/libcam.client.so 0x1b090 e0031d32 e0031c32
+vendor/lib64/libmtk_mmutils.so 0x4204 e0031d32 e0031c32
+vendor/lib64/libmtk_mmutils.so 0x425c e0031d32 e0031c32
+vendor/lib64/libui_ext.so 0x5548 e0031d32 e0031c32
+vendor/lib64/libui_ext.so 0x56f4 e0031d32 e0031c32
+vendor/lib64/libui_ext.so 0x60a8 e0031d32 e0031c32
+vendor/lib64/libui_ext.so 0x62bc e0031d32 e0031c32
+vendor/lib64/hw/hwcomposer.mt6735.so 0x35230 e0031d32 e0031c32
+vendor/lib64/hw/hwcomposer.mt6735.so 0x35290 e0031d32 e0031c32
+
+# GuiExtPool::alloc() returns -ENOSYS. This service in surfaceflinger lends the video decoder an extra buffer
+# queue, but it is built on the function tables of 7.0 and took surfaceflinger down with it at the start of
+# every video. The decoder works without it. (mov r0/w0, #-38; return)
+vendor/lib/libgui_ext.so 0xdf00 2de9f04f9fb0 6ff025007047
+vendor/lib64/libgui_ext.so 0x110c0 fc6fbaa9fa6701a9 a0048012c0035fd6
