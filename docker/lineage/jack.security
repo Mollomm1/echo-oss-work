@@ -1,0 +1,3 @@
+# The Jack compiler server of Android 7 only speaks TLS 1.0 on localhost, which current Java 8 versions
+# turn off. This allows it for that server alone (see scripts/build_lineage.sh).
+jdk.tls.disabledAlgorithms=SSLv3, RC4, DES, MD5withRSA, DH keySize < 1024, EC keySize < 224, 3DES_EDE_CBC, anon, NULL

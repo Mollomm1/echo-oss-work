@@ -1,0 +1,21 @@
+# Power profiles of LineageOS. Frequencies of this chip: 221 364 494 637 793 858 1027 1092 MHz
+
+# Power save
+on property:sys.perf.profile=0
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq "793000"
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq "221000"
+
+# Balanced
+on property:sys.perf.profile=1
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq "1092000"
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq "221000"
+
+# High performance
+on property:sys.perf.profile=2
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq "1092000"
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq "637000"
+
+# Efficiency
+on property:sys.perf.profile=3
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq "1027000"
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq "221000"

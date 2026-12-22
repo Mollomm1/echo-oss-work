@@ -1,0 +1,13 @@
+# Additions of LineageOS
+
+on post-fs-data
+    # GPS
+    chown gps gps /sys/class/gpsdrv/gps/pwrctl
+    chown gps gps /sys/class/gpsdrv/gps/suspend
+    chown gps gps /sys/class/gpsdrv/gps/state
+    chown gps gps /sys/class/gpsdrv/gps/pwrsave
+    chown gps gps /sys/class/gpsdrv/gps/status
+
+    # Colour calibration (LineageOS hardware class)
+    chown system system /sys/devices/platform/mtk_disp_mgr.0/rgb
+    chmod 0660 /sys/devices/platform/mtk_disp_mgr.0/rgb
