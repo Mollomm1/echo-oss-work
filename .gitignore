@@ -6,3 +6,4 @@
 /tools/twrp-7.1/
 /out/
 /kernel-src/
+__pycache__/

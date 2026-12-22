@@ -3161,10 +3161,10 @@ index 00000000..ba147c46
 +};
 diff --git a/arch/arm64/configs/V4701_FR1_defconfig b/arch/arm64/configs/V4701_FR1_defconfig
 new file mode 100644
-index 00000000..d598b26a
+index 00000000..65f9ab9c
 --- /dev/null
 +++ b/arch/arm64/configs/V4701_FR1_defconfig
-@@ -0,0 +1,3653 @@
+@@ -0,0 +1,3655 @@
 +#
 +# Automatically generated file; DO NOT EDIT.
 +# Linux/arm64 3.18.35 Kernel Configuration
@@ -4315,7 +4315,6 @@ index 00000000..d598b26a
 +#
 +# MultiMedia, Display, Camera related configs
 +#
-+CONFIG_CUSTOM_KERNEL_IMGSENSOR="imx219_mipi_raw gc2365_mipi_raw hi843b_mipi_raw"
 +CONFIG_CUSTOM_KERNEL_CAM_CAL_DRV=""
 +# CONFIG_MTK_LCM_PHYSICAL_ROTATION_HW is not set
 +# CONFIG_MTK_CAM_CAL is not set
@@ -4346,7 +4345,6 @@ index 00000000..d598b26a
 +CONFIG_MTK_LENS=y
 +# CONFIG_MTK_LENS_USE_MODULE is not set
 +CONFIG_MTK_LENS_DUMMYLENS_SUPPORT=y
-+CONFIG_MTK_LENS_DW9714AF_SUPPORT=y
 +# CONFIG_MTK_MJC_DRIVER is not set
 +CONFIG_MTK_MMPROFILE_SUPPORT=y
 +CONFIG_MMPROFILE=y
@@ -6818,6 +6816,10 @@ index 00000000..d598b26a
 +CONFIG_MTK_MC3410_NEW=y
 +CONFIG_MTK_N2DM_NEW=y
 +CONFIG_YL_PARAMS=y
++CONFIG_CUSTOM_KERNEL_IMGSENSOR="hi843s_mipi_raw sp2509_mipi_raw"
++# CONFIG_MTK_LENS_DW9714AF_SUPPORT is not set
++CONFIG_MTK_LENS_DW9718SAF_SUPPORT=y
++CONFIG_MTK_LENS_DW9814AF_SUPPORT=y
 diff --git a/block/partition-generic.c b/block/partition-generic.c
 index 47284e71..427d5f5f 100644
 --- a/block/partition-generic.c
@@ -12914,6 +12916,1900 @@ index a5d87058..56ef1bca 100644
  	OP(CPU_DVFS_FREQ1,  121875),
  	OP(CPU_DVFS_FREQ5,  118750),
  	OP(CPU_DVFS_FREQ6,  115000),
+diff --git a/drivers/misc/mediatek/flashlight/src/mt6735/constant_flashlight/leds_strobe.c b/drivers/misc/mediatek/flashlight/src/mt6735/constant_flashlight/leds_strobe.c
+index a740a60e..a5f73606 100644
+--- a/drivers/misc/mediatek/flashlight/src/mt6735/constant_flashlight/leds_strobe.c
++++ b/drivers/misc/mediatek/flashlight/src/mt6735/constant_flashlight/leds_strobe.c
+@@ -40,6 +40,7 @@
+ #include <linux/semaphore.h>
+ #include <linux/gpio.h>
+ 
++#include <mt-plat/mt_gpio.h>
+ #include <mt-plat/mt_pwm.h>
+ #include <mach/mt_clkmgr.h>
+ #include <mt-plat/upmu_common.h>
+@@ -90,90 +91,65 @@ static void work_timeOutFunc(struct work_struct *data);
+ /*****************************************************************************
+ Functions
+ *****************************************************************************/
+-struct pinctrl *flashctrl = NULL;
+-struct pinctrl_state *en_gpio_high = NULL;
+-struct pinctrl_state *en_gpio_low = NULL;
++/*
++ * ECHO Moon: the LED driver has an enable input, which is also its brightness
++ * input when driven by PWM channel 0, and an input that selects full current.
++ */
++#define GPIO_FLASH_EN	(44 | 0x80000000)
++#define GPIO_FLASH_FULL	(55 | 0x80000000)
++#define FLASH_EN_PWM	6	/* pin function: PWM channel 0 */
+ 
+-int flashlight_gpio_init(struct platform_device *pdev)
++static void flash_gpio(unsigned long pin, int level)
+ {
+-  int ret = 0;
+-
+-  printk(KERN_ERR "%s line %d \n",__func__,__LINE__);
+-  flashctrl = devm_pinctrl_get(&pdev->dev);
+-  if (IS_ERR(flashctrl)) {
+-    dev_err(&pdev->dev, "Cannot find flash pinctrl!");
+-    printk(KERN_ERR"--------Cannot find flash pinctrl -----------\n");
+-    ret = PTR_ERR(flashctrl);
+-  }
+-  en_gpio_high = pinctrl_lookup_state(flashctrl, "state_en_output1");
+-  if (IS_ERR(en_gpio_high)) {
+-    ret = PTR_ERR(en_gpio_high);
+-    pr_err("%s : pinctrl err, en_gpio_high\n", __func__);
+-  }
+-
+-  en_gpio_low = pinctrl_lookup_state(flashctrl, "state_en_output0");
+-  if (IS_ERR(en_gpio_low)) {
+-    ret = PTR_ERR(en_gpio_low);
+-    pr_err("%s : pinctrl err, en_gpio_low\n", __func__);
+-  }
+-  
+-  printk(KERN_ERR "%s line %d \n",__func__,__LINE__);
+-  return ret;
++	mt_set_gpio_mode(pin, GPIO_MODE_00);
++	mt_set_gpio_dir(pin, GPIO_DIR_OUT);
++	mt_set_gpio_out(pin, level);
+ }
+ 
+-static void gpio_pwm_flash_50(void)
++static void gpio_pwm_flash(void)
+ {
+-	struct pwm_spec_config pwm_setting;
+-	printk("%s Enter\n",__func__);
+-	pwm_setting.pwm_no  = 3;
+-	pwm_setting.mode    = PWM_MODE_FIFO;
+-	pwm_setting.clk_div = CLK_DIV8;
+-	pwm_setting.clk_src = PWM_CLK_NEW_MODE_BLOCK;
+-	pwm_setting.PWM_MODE_FIFO_REGS.IDLE_VALUE = false;
+-	pwm_setting.PWM_MODE_FIFO_REGS.GUARD_VALUE = false;
+-	pwm_setting.PWM_MODE_FIFO_REGS.STOP_BITPOS_VALUE = 63;
+-	pwm_setting.PWM_MODE_FIFO_REGS.HDURATION = 1;
+-	pwm_setting.PWM_MODE_FIFO_REGS.LDURATION = 1;
+-	pwm_setting.PWM_MODE_FIFO_REGS.GDURATION = 0;
+-	pwm_setting.PWM_MODE_FIFO_REGS.WAVE_NUM  = 0;
+-	pwm_setting.PWM_MODE_FIFO_REGS.SEND_DATA0 = 0xffffffff;   //50%
+-	pwm_setting.PWM_MODE_FIFO_REGS.SEND_DATA1 = 0x00ffffff;
+-	pwm_set_spec_config(&pwm_setting);
++	struct pwm_spec_config pwm;
++
++	mt_set_gpio_mode(GPIO_FLASH_EN, FLASH_EN_PWM);
++	memset(&pwm, 0, sizeof(pwm));
++	pwm.pwm_no = 0;
++	pwm.mode = PWM_MODE_FIFO;
++	pwm.clk_div = CLK_DIV8;
++	pwm.clk_src = PWM_CLK_NEW_MODE_BLOCK;
++	pwm.PWM_MODE_FIFO_REGS.STOP_BITPOS_VALUE = 63;
++	pwm.PWM_MODE_FIFO_REGS.HDURATION = 1;
++	pwm.PWM_MODE_FIFO_REGS.LDURATION = 1;
++	pwm.PWM_MODE_FIFO_REGS.SEND_DATA0 = 0x0000ffff;	/* on for 16 of 64 bits */
++	pwm.PWM_MODE_FIFO_REGS.SEND_DATA1 = 0;
++	pwm_set_spec_config(&pwm);
+ }
+ 
+ static void gpio_flash_close(void)
+ {
+-	PK_DBG(" gpio_flash_close line=%d\n",__LINE__);
+-	pinctrl_select_state(flashctrl,en_gpio_high);
++	flash_gpio(GPIO_FLASH_EN, 0);
++	flash_gpio(GPIO_FLASH_FULL, 0);
+ }
+ 
+ static int FL_Enable(void)
+ {
+-	PK_DBG(" FL_Enable g_duty = %d\n",g_duty);
+-
+-	if(g_duty > 1)//flashlight
+-	{
+-		pinctrl_select_state(flashctrl,en_gpio_high);
+-		mdelay(2); 
+-		gpio_pwm_flash_50();
++	if (g_duty > 0) {	/* flash */
++		gpio_pwm_flash();
++		flash_gpio(GPIO_FLASH_FULL, 1);
++	} else {		/* torch */
++		flash_gpio(GPIO_FLASH_FULL, 0);
++		mt_pwm_disable(0, false);
++		flash_gpio(GPIO_FLASH_EN, 1);
++		mdelay(10);
++		gpio_pwm_flash();
+ 	}
+-	else//torch
+-	{
+-		pinctrl_select_state(flashctrl,en_gpio_low);
+-		mdelay(10); 
+-		gpio_pwm_flash_50();
+-	}
+-    return 0;
++	return 0;
+ }
+ 
+ static int FL_Disable(void)
+ {
+-	struct pwm_spec_config pwm_setting ;
+-	PK_DBG(" FL_Disable line=%d\n",__LINE__);
+-	pwm_setting.pwm_no  = 3;
+-	mt_pwm_disable(pwm_setting.pwm_no, false);
+-    gpio_flash_close();
+-    return 0;
++	mt_pwm_disable(0, false);
++	gpio_flash_close();
++	return 0;
+ }
+ 
+ static int FL_dim_duty(kal_uint32 duty)
+@@ -375,34 +351,3 @@ ssize_t strobe_VDIrq(void)
+ 	return 0;
+ }
+ EXPORT_SYMBOL(strobe_VDIrq);
+-
+-/*************opium add for factory mode flashlight test*********/
+-int Flashlight_Switch=0;//opium add for factory mode  flashlight test
+-static int flag = 1;
+-
+-void Flashlight_ON(void)
+-{
+-	//hrtimer_cancel( &g_timeOutTimer );
+-	FL_dim_duty(1);
+-	if(0 == strobe_Res)
+-	{	
+-		FL_Init();
+-		Flashlight_Switch=0;
+-	}
+-	if(flag==1)
+-	{
+-		FL_Enable();
+-		Flashlight_Switch=1;
+-	}
+-}
+-
+-void Flashlight_OFF(void)
+-{	
+-	FL_Uninit();
+-	Flashlight_Switch=0;
+-}
+-
+-EXPORT_SYMBOL(Flashlight_ON);
+-EXPORT_SYMBOL(Flashlight_OFF);
+-EXPORT_SYMBOL(Flashlight_Switch);
+-/**************************end**********************/
+diff --git a/drivers/misc/mediatek/flashlight/src/mt6735/kd_flashlightlist.c b/drivers/misc/mediatek/flashlight/src/mt6735/kd_flashlightlist.c
+index 7bf7e591..86b0a6da 100644
+--- a/drivers/misc/mediatek/flashlight/src/mt6735/kd_flashlightlist.c
++++ b/drivers/misc/mediatek/flashlight/src/mt6735/kd_flashlightlist.c
+@@ -666,9 +666,6 @@ static struct device *flashlight_device;
+ static struct flashlight_data flashlight_private;
+ static dev_t flashlight_devno;
+ static struct cdev flashlight_cdev;
+-// opium gpio initialization
+-extern int flashlight_gpio_init(struct platform_device *pdev);
+-// End
+ /* ======================================================================== */
+ #define ALLOC_DEVNO
+ static int flashlight_probe(struct platform_device *dev)
+@@ -725,9 +722,6 @@ static int flashlight_probe(struct platform_device *dev)
+ 	/* init_MUTEX(&flashlight_private.sem); */
+ 	sema_init(&flashlight_private.sem, 1);
+ 
+-// opium
+-    flashlight_gpio_init(dev);
+-// End
+ 	logI("[flashlight_probe] Done ~");
+ 	return 0;
+ 
+@@ -770,14 +764,6 @@ static void flashlight_shutdown(struct platform_device *dev)
+ 	logI("[flashlight_shutdown] Done ~");
+ }
+ 
+-// opium
+-#ifdef CONFIG_OF
+-static const struct of_device_id flashlight_match_table[] = {
+-  { .compatible = "mediatek, gpio_flashlight", },
+-  {}
+-};
+-#endif
+-// End
+ static struct platform_driver flashlight_platform_driver = {
+ 	.probe = flashlight_probe,
+ 	.remove = flashlight_remove,
+@@ -785,11 +771,6 @@ static struct platform_driver flashlight_platform_driver = {
+ 	.driver = {
+ 		   .name = FLASHLIGHT_DEVNAME,
+ 		   .owner = THIS_MODULE,
+-// opium
+-#ifdef CONFIG_OF
+-           .of_match_table = flashlight_match_table,
+-#endif
+-// End
+ 		   },
+ };
+ 
+diff --git a/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h b/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+index 115e97f3..5535debd 100644
+--- a/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
++++ b/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+@@ -116,6 +116,11 @@ NSFeature :  : RAWSensorInfo < _id >  :  : getFlickerPara \
+ #define IMX219_SENSOR_ID                        0x0219
+ /*HI*/
+ #define HI843B_SENSOR_ID                        0x0843
++#define HI843S_SENSOR_ID                        0x0843
++#define SP2509_SENSOR_ID                        0x2509
++#define S5K5E8YX_SENSOR_ID                      0x5e80
++#define OV8858_SENSOR_ID                        0x8858
++#define S5K4H8_SENSOR_ID                        0x4088
+ /*GC*/
+ #define GC2365_SENSOR_ID                        0x2365
+ /* CAMERA DRIVER NAME */
+@@ -125,6 +130,11 @@ NSFeature :  : RAWSensorInfo < _id >  :  : getFlickerPara \
+ #define SENSOR_DRVNAME_IMX219_MIPI_RAW          "imx219mipiraw"
+ /*HI*/
+ #define SENSOR_DRVNAME_HI843B_MIPI_RAW          "hi843bmipiraw"
++#define SENSOR_DRVNAME_HI843S_MIPI_RAW          "hi843smipiraw"
++#define SENSOR_DRVNAME_SP2509_MIPI_RAW          "sp2509mipiraw"
++#define SENSOR_DRVNAME_S5K5E8YX_MIPI_RAW        "s5k5e8yxmipiraw"
++#define SENSOR_DRVNAME_OV8858_MIPI_RAW          "ov8858mipiraw"
++#define SENSOR_DRVNAME_S5K4H8_MIPI_RAW          "s5k4h8mipiraw"
+ /*GC*/
+ #define SENSOR_DRVNAME_GC2365_MIPI_RAW          "gc2365mipiraw"
+ /*******************************************************************************
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/camera_project/V4701_FR1/camera_hw/Makefile b/drivers/misc/mediatek/imgsensor/src/mt6735m/camera_project/V4701_FR1/camera_hw/Makefile
+new file mode 100644
+index 00000000..144a792c
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/camera_project/V4701_FR1/camera_hw/Makefile
+@@ -0,0 +1 @@
++obj-y += kd_camera_hw.o
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/camera_project/V4701_FR1/camera_hw/kd_camera_hw.c b/drivers/misc/mediatek/imgsensor/src/mt6735m/camera_project/V4701_FR1/camera_hw/kd_camera_hw.c
+new file mode 100644
+index 00000000..1f185956
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/camera_project/V4701_FR1/camera_hw/kd_camera_hw.c
+@@ -0,0 +1,152 @@
++/*
++ * Camera power of the ECHO Moon.
++ *
++ * Camera 0 is the rear one, camera 1 the front one.  Both share the supplies
++ * and the master clock, so while one is used the other must stay switched off
++ * through its power-down pin.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ */
++#include <linux/delay.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/platform_device.h>
++#include <linux/string.h>
++
++#include "kd_camera_hw.h"
++#include "kd_imgsensor.h"
++#include "kd_imgsensor_define.h"
++
++#define SUPPLIES	(VCAMAF + 1)
++
++static struct pinctrl *pins;
++static struct pinctrl_state *pin_state[2][2][2];	/* camera, CAMPDN or CAMRST, level */
++static int enabled[SUPPLIES];
++
++int mtkcam_gpio_init(struct platform_device *pdev)
++{
++	static const char * const names[2][2][2] = {
++		{{"cam0_pnd0", "cam0_pnd1"}, {"cam0_rst0", "cam0_rst1"} },
++		{{"cam1_pnd0", "cam1_pnd1"}, {"cam1_rst0", "cam1_rst1"} },
++	};
++	int i;
++
++	pins = devm_pinctrl_get(&pdev->dev);
++	if (IS_ERR(pins)) {
++		dev_err(&pdev->dev, "no camera pins\n");
++		return PTR_ERR(pins);
++	}
++	for (i = 0; i < 8; i++) {
++		pin_state[i / 4][i / 2 % 2][i % 2] = pinctrl_lookup_state(pins, names[i / 4][i / 2 % 2][i % 2]);
++		if (IS_ERR(pin_state[i / 4][i / 2 % 2][i % 2]))
++			dev_err(&pdev->dev, "no pin state %s\n", names[i / 4][i / 2 % 2][i % 2]);
++	}
++	return 0;
++}
++
++int mtkcam_gpio_set(int camera, int pin, int level)
++{
++	struct pinctrl_state *state = pin_state[camera][pin][level];
++
++	if (IS_ERR_OR_NULL(pins) || IS_ERR_OR_NULL(state))
++		return -ENODEV;
++	return pinctrl_select_state(pins, state);
++}
++
++static int supply_on(KD_REGULATOR_TYPE_T supply, int microvolt, int delay_ms)
++{
++	if (!_hwPowerOn(supply, microvolt)) {
++		pr_err("camera: cannot switch on supply %d\n", supply);
++		return -EIO;
++	}
++	enabled[supply]++;
++	mdelay(delay_ms);
++	return 0;
++}
++
++static void supply_off(KD_REGULATOR_TYPE_T supply)
++{
++	if (enabled[supply] && _hwPowerDown(supply))
++		enabled[supply]--;
++}
++
++/* Called when the camera device is closed: switch off what is still on */
++void checkPowerBeforClose(char *mode_name)
++{
++	int i;
++
++	for (i = 0; i < SUPPLIES; i++)
++		while (enabled[i]) {
++			_hwPowerDown(i);
++			enabled[i]--;
++		}
++}
++
++static int hi843_on(int camera)
++{
++	ISP_MCLK1_EN(TRUE);
++	mtkcam_gpio_set(camera, CAMPDN, 0);
++	mtkcam_gpio_set(!camera, CAMPDN, 0);
++	if (supply_on(VCAMAF, VOL_2800, 1) || supply_on(VCAMA, VOL_2800, 1) ||
++	    supply_on(VCAMD, VOL_1200, 1) || supply_on(VCAMIO, VOL_1800, 2))
++		return -EIO;
++	mtkcam_gpio_set(camera, CAMPDN, 1);
++	return 0;
++}
++
++static void hi843_off(int camera)
++{
++	mtkcam_gpio_set(camera, CAMPDN, 0);
++	supply_off(VCAMAF);
++	supply_off(VCAMIO);
++	supply_off(VCAMD);
++	supply_off(VCAMA);
++	ISP_MCLK1_EN(FALSE);
++}
++
++/* The power-down pin of this sensor is active high */
++static int sp2509_on(int camera)
++{
++	ISP_MCLK1_EN(TRUE);
++	mtkcam_gpio_set(camera, CAMPDN, 0);
++	mdelay(50);
++	mtkcam_gpio_set(!camera, CAMPDN, 1);
++	if (supply_on(VCAMA, VOL_2800, 10) || supply_on(VCAMIO, VOL_1800, 10))
++		return -EIO;
++	mtkcam_gpio_set(camera, CAMRST, 1);
++	mdelay(5);
++	mtkcam_gpio_set(camera, CAMPDN, 1);
++	mdelay(5);
++	mtkcam_gpio_set(camera, CAMPDN, 0);
++	mdelay(5);
++	return 0;
++}
++
++static void sp2509_off(int camera)
++{
++	mtkcam_gpio_set(camera, CAMPDN, 1);
++	supply_off(VCAMA);
++	supply_off(VCAMIO);
++	ISP_MCLK1_EN(FALSE);
++}
++
++int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM socket, char *name, BOOL on, char *mode_name)
++{
++	int camera = socket == DUAL_CAMERA_SUB_SENSOR;
++
++	if (!name)
++		return -EINVAL;
++	if (!strcmp(name, SENSOR_DRVNAME_HI843S_MIPI_RAW) || !strcmp(name, SENSOR_DRVNAME_HI843B_MIPI_RAW)) {
++		if (on)
++			return hi843_on(camera);
++		hi843_off(camera);
++	} else if (!strcmp(name, SENSOR_DRVNAME_SP2509_MIPI_RAW)) {
++		if (on)
++			return sp2509_on(camera);
++		sp2509_off(camera);
++	} else {
++		return -ENODEV;
++	}
++	return 0;
++}
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/Makefile b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/Makefile
+new file mode 100644
+index 00000000..a45cbb36
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/Makefile
+@@ -0,0 +1 @@
++obj-y += hi843s_mipi_raw_Sensor.o hi843b_address.o
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843b_address.c b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843b_address.c
+new file mode 100644
+index 00000000..c7a3fb78
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843b_address.c
+@@ -0,0 +1,4 @@
++/* The same sensor on modules with I2C address 0x40, see hi843s_mipi_raw_Sensor.c */
++#define HI843_I2C_ID	0x40
++#define HI843_INIT	HI843B_MIPI_RAW_SensorInit
++#include "hi843s_mipi_raw_Sensor.c"
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843s_mipi_raw_Sensor.c b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843s_mipi_raw_Sensor.c
+new file mode 100644
+index 00000000..c4e8909c
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843s_mipi_raw_Sensor.c
+@@ -0,0 +1,320 @@
++/*
++ * SK hynix Hi-843 8 MP sensor, rear camera of the ECHO Moon.
++ *
++ * Settings and calibration handling follow the stock kernel, which has this
++ * driver twice: "hi843s" for modules at I2C address 0xc0 and "hi843b" for
++ * modules at 0x40 (hi843b_address.c).
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ */
++#include "../sensor_common.h"
++#include "hi843s_regs.h"
++
++#ifndef HI843_I2C_ID
++#define HI843_I2C_ID	0xc0
++#define HI843_INIT	HI843S_MIPI_RAW_SensorInit
++#endif
++
++#define FULL_SIZE	{3280, 2464, 4, 8, 3272, 2448, 3264, 2448, 4, 0, 3264, 2448, 0, 0, 3264, 2448}
++
++static const struct sensor_desc sensor = {
++	.id = 0x0843,
++	.test_pattern_checksum = 0xa340b362,
++	.mode = {
++		[MODE_PREVIEW] = {288000000, 6080, 1572, 1632, 1224, 300,
++			{3280, 2464, 4, 8, 3272, 2448, 1632, 1224, 2, 0, 1632, 1224, 0, 0, 1632, 1224} },
++		[MODE_CAPTURE] = {288000000, 3800, 2520, 3264, 2448, 300, FULL_SIZE},
++		[MODE_VIDEO] = {288000000, 3800, 2520, 3264, 2448, 300, FULL_SIZE},
++		[MODE_HS_VIDEO] = {288000000, 3800, 625, 640, 480, 1200,
++			{3280, 2464, 348, 264, 2568, 1920, 642, 480, 1, 0, 640, 480, 0, 0, 640, 480} },
++		[MODE_SLIM_VIDEO] = {288000000, 3800, 836, 1280, 720, 900,
++			{3280, 2464, 348, 504, 2568, 1440, 1284, 720, 2, 0, 1280, 720, 0, 0, 1280, 720} },
++	},
++	.ae_gain_delay = 1,
++	.delay_frames = {3, 3, 3, 1, 1},
++	.driving_current = ISP_DRIVING_6MA,
++	.settle_mode = MIPI_SETTLEDELAY_MANUAL,
++	.data_format = SENSOR_OUTPUT_FORMAT_RAW_Gb,
++	.lanes = SENSOR_MIPI_4_LANE,
++	.i2c_id = HI843_I2C_ID,
++	.max_frame_length = 0xffff,
++};
++
++#define SHUTTER_MARGIN	6
++#define MIN_SHUTTER	6
++
++static u8 read8(u16 addr)
++{
++	u8 cmd[2] = {addr >> 8, addr};
++	u8 val = 0;
++
++	kdSetI2CSpeed(400);
++	iReadRegI2C(cmd, 2, &val, 1, sensor.i2c_id);
++	return val;
++}
++
++static void write8(u16 addr, u8 val)
++{
++	u8 cmd[3] = {addr >> 8, addr, val};
++
++	kdSetI2CSpeed(400);
++	iWriteRegI2C(cmd, 3, sensor.i2c_id);
++}
++
++static void write16(u16 addr, u16 val)
++{
++	u8 cmd[4] = {addr >> 8, addr, val >> 8, val};
++
++	kdSetI2CSpeed(400);
++	iWriteRegI2C(cmd, 4, sensor.i2c_id);
++}
++
++static void write_table(const struct sensor_reg *r, int count)
++{
++	for (; count--; r++)
++		write16(r->addr, r->val);
++}
++
++/* Registers that follow each other go out in one transfer */
++static void write_burst(const struct sensor_reg *r, int count)
++{
++	static u8 buf[254];
++	int i, len = 0;
++
++	for (i = 0; i < count; i++) {
++		if (!len) {
++			buf[len++] = r[i].addr >> 8;
++			buf[len++] = r[i].addr;
++		}
++		buf[len++] = r[i].val >> 8;
++		buf[len++] = r[i].val;
++		if (len < sizeof(buf) && i + 1 < count && r[i + 1].addr == r[i].addr + 2)
++			continue;
++		kdSetI2CSpeed(400);
++		iBurstWriteReg(buf, len, sensor.i2c_id);
++		len = 0;
++	}
++}
++
++/* ---- calibration memory of the camera module (OTP) ---- */
++
++#define OTP_MODULE	0x0201		/* flag, then 3 groups of 17 bytes */
++#define OTP_LENS	0x0235		/* flag of the lens shading data */
++#define OTP_WB		0x0c5f		/* flag, then 3 groups of 30 bytes */
++
++/* White balance of the reference module */
++#define GOLDEN_RG	0x127
++#define GOLDEN_BG	0x11c
++
++static void otp_start(void)
++{
++	write8(0x0a02, 0x01);		/* fast sleep on */
++	write8(0x0a00, 0x00);		/* standby */
++	mdelay(10);
++	write8(0x0f02, 0x00);		/* PLL off */
++	write8(0x071a, 0x01);
++	write8(0x071b, 0x09);
++	write8(0x0d04, 0x01);
++	write8(0x0d00, 0x07);
++	write8(0x003e, 0x10);		/* OTP mode */
++	write8(0x0a00, 0x01);		/* leave standby */
++}
++
++static u8 otp_read(u16 addr)
++{
++	u8 val;
++
++	write8(0x070a, addr >> 8);
++	write8(0x070b, addr);
++	write8(0x0702, 0x01);
++	val = read8(0x0708);
++	write8(0x003e, 0x00);
++	return val;
++}
++
++/* The flag tells which of the three groups is valid; 0 if none is */
++static int otp_group(u16 flag)
++{
++	if (otp_read(flag) == 0x01)
++		return 1;
++	if (otp_read(flag) == 0x13)
++		return 2;
++	if (otp_read(flag) == 0x37)
++		return 3;
++	return 0;
++}
++
++/* Data bytes and the checksum at the end of the group; returns whether they match */
++static bool otp_read_group(u16 addr, u8 *data, int count, int checksum_offset)
++{
++	u8 sum = 0;
++	int i;
++
++	for (i = 0; i < count; i++) {
++		data[i] = otp_read(addr + i);
++		sum += data[i];
++	}
++	return otp_read(addr + checksum_offset) == sum;
++}
++
++static void apply_calibration(void)
++{
++	u8 d[12];
++	u32 rg, bg, r, g = 0x200, b;
++	int group, flag;
++	bool ok;
++
++	otp_start();
++
++	group = otp_group(OTP_MODULE);
++	if (group) {
++		ok = otp_read_group(OTP_MODULE + 1 + 17 * (group - 1), d, 10, 16);
++		pr_info("hi843: module maker %u, date %u-%u-%u, lens %u, focus motor %u/%u%s\n",
++			d[0], d[2], d[3], d[4], d[6], d[7], d[8], ok ? "" : ", checksum wrong");
++	}
++
++	/* let the sensor correct lens shading by itself */
++	otp_group(OTP_LENS);
++	write8(0x0a05, read8(0x0a05) | 0x10);
++
++	flag = otp_read(OTP_WB);
++	group = otp_group(OTP_WB);
++	if (!group && flag <= 3)
++		group = flag;		/* some modules have the plain number */
++	if (!group) {
++		pr_warn("hi843: no white balance calibration\n");
++		return;
++	}
++	ok = otp_read_group(OTP_WB + 1 + 30 * (group - 1), d, 12, 29);
++	rg = d[0] << 8 | d[1];
++	bg = d[2] << 8 | d[3];
++	pr_info("hi843: white balance %#x/%#x%s\n", rg, bg, ok ? "" : ", checksum wrong");
++	if (!rg || !bg)
++		return;
++
++	/* gains to match the reference module, 0x200 = 1x, none below 1x */
++	r = GOLDEN_RG * 128 / rg * 4;
++	b = GOLDEN_BG * 128 / bg * 4;
++	if (r < b && r < 0x200) {
++		b = 0x200 * b / r;
++		g = 0x200 * 0x200 / r;
++		r = 0x200;
++	} else if (r >= b && b < 0x200) {
++		r = 0x200 * r / b;
++		g = 0x200 * 0x200 / b;
++		b = 0x200;
++	}
++	write8(0x0508, g >> 8);
++	write8(0x0509, g);
++	write8(0x050a, g >> 8);
++	write8(0x050b, g);
++	write8(0x050c, r >> 8);
++	write8(0x050d, r);
++	write8(0x050e, b >> 8);
++	write8(0x050f, b);
++	/* the stock kernel writes this to 0x6000; 0x0a05 was probably meant */
++	write8(0x6000, read8(0x0a05) | 0x08);
++}
++
++/* ---- functions used by sensor_common.h ---- */
++
++static u16 read_id(void)
++{
++	u16 high = read8(0x0f17);
++
++	return high << 8 | read8(0x0f16);
++}
++
++static void init_sensor(void)
++{
++	write_burst(hi843_init, ARRAY_SIZE(hi843_init));
++	apply_calibration();
++}
++
++static void set_mode(int mode)
++{
++	switch (mode) {
++	case MODE_PREVIEW:
++		write_table(hi843_preview, ARRAY_SIZE(hi843_preview));
++		break;
++	case MODE_CAPTURE:
++	case MODE_VIDEO:
++		write_table(hi843_capture, ARRAY_SIZE(hi843_capture));
++		break;
++	case MODE_HS_VIDEO:
++		write_table(hi843_hs_video, ARRAY_SIZE(hi843_hs_video));
++		break;
++	case MODE_SLIM_VIDEO:
++		write_table(hi843_slim_video, ARRAY_SIZE(hi843_slim_video));
++		break;
++	}
++}
++
++static void set_dummy(void)
++{
++	write16(0x0006, state.frame_length);
++	write16(0x0008, state.line_length);
++}
++
++static void set_shutter(u16 lines)
++{
++	u32 fps;
++
++	state.frame_length = state.min_frame_length;
++	if (lines > state.min_frame_length - SHUTTER_MARGIN)
++		state.frame_length = min(lines + SHUTTER_MARGIN, 0xffff);
++	lines = clamp_t(u32, lines, MIN_SHUTTER, 0xffff - SHUTTER_MARGIN);
++
++	/* stay away from exactly 30 and 15 fps, lamps would flicker */
++	fps = state.pclk / (state.line_length * state.frame_length) * 10;
++	if (state.autoflicker && fps >= 297 && fps <= 305)
++		set_max_fps(296, false);
++	else if (state.autoflicker && fps >= 147 && fps <= 150)
++		set_max_fps(146, false);
++	else
++		write16(0x0006, state.frame_length);
++	write16(0x0004, lines);
++}
++
++static void set_gain(u16 gain)
++{
++	gain = clamp_t(u16, gain, BASEGAIN, 16 * BASEGAIN);
++	write16(0x0046, 0x0100);	/* apply together */
++	write16(0x003a, gain / 4 - 16);
++	write16(0x0046, 0x0000);
++}
++
++static void set_test_pattern(bool on)
++{
++	write16(0x0a04, on ? 0x0141 : 0x0142);
++	if (on)
++		write16(0x021c, 0x0000);
++	write16(0x020a, on ? 0x0200 : 0x0000);
++}
++
++static void set_video_fps(u16 fps)
++{
++	if (state.autoflicker && (fps == 30 || fps == 15))
++		set_max_fps(fps * 10 - 4, true);
++	else
++		set_max_fps(fps * 10, true);
++}
++
++static void set_register(u32 addr, u32 val)
++{
++	write16(addr, val);
++}
++
++static u32 get_register(u32 addr)
++{
++	return read8(addr);
++}
++
++UINT32 HI843_INIT(PSENSOR_FUNCTION_STRUCT *functions)
++{
++	if (functions)
++		*functions = &sensor_functions;
++	return ERROR_NONE;
++}
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843s_regs.h b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843s_regs.h
+new file mode 100644
+index 00000000..2161dc6f
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/hi843s_mipi_raw/hi843s_regs.h
+@@ -0,0 +1,594 @@
++/* Register tables of the Hi-843, taken from the stock kernel of the ECHO Moon */
++
++static const struct sensor_reg hi843_init[] = {
++	{0x0a00, 0x0000}, {0x0e00, 0x0002}, {0x0e02, 0x0002}, {0x2000, 0x7400},
++	{0x2002, 0x0006}, {0x2004, 0x01c6}, {0x2006, 0x0059}, {0x2008, 0x0058},
++	{0x200a, 0x03d8}, {0x200c, 0x0059}, {0x200e, 0x0149}, {0x2010, 0x00ca},
++	{0x2012, 0x00c9}, {0x2014, 0x7002}, {0x2016, 0x8008}, {0x2018, 0x7000},
++	{0x201a, 0x8108}, {0x201c, 0x210b}, {0x201e, 0x0044}, {0x2020, 0x0142},
++	{0x2022, 0x0003}, {0x2024, 0x0013}, {0x2026, 0x7004}, {0x2028, 0x14c4},
++	{0x202a, 0x0011}, {0x202c, 0x2067}, {0x202e, 0x09cf}, {0x2030, 0x0310},
++	{0x2032, 0x01d1}, {0x2034, 0x0065}, {0x2036, 0x0212}, {0x2038, 0x5043},
++	{0x203a, 0x0159}, {0x203c, 0x0026}, {0x203e, 0x0018}, {0x2040, 0x0ba6},
++	{0x2042, 0x0018}, {0x2044, 0x20e9}, {0x2046, 0x1643}, {0x2048, 0x0002},
++	{0x204a, 0x0005}, {0x204c, 0x0445}, {0x204e, 0x0002}, {0x2050, 0x14c3},
++	{0x2052, 0x00d3}, {0x2054, 0x0749}, {0x2056, 0x00ca}, {0x2058, 0x00c9},
++	{0x205a, 0x00ca}, {0x205c, 0x04d9}, {0x205e, 0x20f1}, {0x2060, 0x0018},
++	{0x2062, 0x7086}, {0x2064, 0x2fe9}, {0x2066, 0x1600}, {0x2068, 0x0026},
++	{0x206a, 0x8332}, {0x206c, 0x2118}, {0x206e, 0x3108}, {0x2070, 0x222c},
++	{0x2072, 0x2320}, {0x2074, 0x7800}, {0x2076, 0x7400}, {0x2078, 0x0006},
++	{0x207a, 0x01c6}, {0x207c, 0x0059}, {0x207e, 0x0058}, {0x2080, 0x01d8},
++	{0x2082, 0x0059}, {0x2084, 0x0349}, {0x2086, 0x00ca}, {0x2088, 0x00c9},
++	{0x208a, 0x7002}, {0x208c, 0x8408}, {0x208e, 0x7000}, {0x2090, 0x8508},
++	{0x2092, 0x210b}, {0x2094, 0x0044}, {0x2096, 0x0142}, {0x2098, 0x0003},
++	{0x209a, 0x0013}, {0x209c, 0x7004}, {0x209e, 0x14c4}, {0x20a0, 0x0011},
++	{0x20a2, 0x2067}, {0x20a4, 0x09cf}, {0x20a6, 0x0310}, {0x20a8, 0x01d1},
++	{0x20aa, 0x0065}, {0x20ac, 0x0021}, {0x20ae, 0x01d2}, {0x20b0, 0x50c3},
++	{0x20b2, 0x02d9}, {0x20b4, 0x0026}, {0x20b6, 0x0018}, {0x20b8, 0x05a6},
++	{0x20ba, 0x0018}, {0x20bc, 0x20e9}, {0x20be, 0x1643}, {0x20c0, 0x0002},
++	{0x20c2, 0x0005}, {0x20c4, 0x0445}, {0x20c6, 0x0002}, {0x20c8, 0x14c3},
++	{0x20ca, 0x00d3}, {0x20cc, 0x0749}, {0x20ce, 0x00ca}, {0x20d0, 0x00c9},
++	{0x20d2, 0x00ca}, {0x20d4, 0x04d9}, {0x20d6, 0x20f1}, {0x20d8, 0x0018},
++	{0x20da, 0x703a}, {0x20dc, 0x2fe9}, {0x20de, 0x1600}, {0x20e0, 0x0026},
++	{0x20e2, 0x8732}, {0x20e4, 0x2118}, {0x20e6, 0x3108}, {0x20e8, 0x212c},
++	{0x20ea, 0x2320}, {0x20ec, 0x7800}, {0x20ee, 0x3108}, {0x20f0, 0x01c1},
++	{0x20f2, 0x01c4}, {0x20f4, 0x01c5}, {0x20f6, 0x01c1}, {0x20f8, 0x3708},
++	{0x20fa, 0x3308}, {0x20fc, 0x7800}, {0x20fe, 0x4031}, {0x2100, 0x83d6},
++	{0x2102, 0x43d2}, {0x2104, 0x82be}, {0x2106, 0x4382}, {0x2108, 0x8030},
++	{0x210a, 0x40b2}, {0x210c, 0x0006}, {0x210e, 0x8032}, {0x2110, 0xb0f2},
++	{0x2112, 0x0010}, {0x2114, 0x00d0}, {0x2116, 0x2002}, {0x2118, 0x4030},
++	{0x211a, 0xf6a8}, {0x211c, 0xb0f2}, {0x211e, 0x0020}, {0x2120, 0x00d0},
++	{0x2122, 0x2002}, {0x2124, 0x4030}, {0x2126, 0xf698}, {0x2128, 0x40b2},
++	{0x212a, 0x0017}, {0x212c, 0x8034}, {0x212e, 0x40b2}, {0x2130, 0x002e},
++	{0x2132, 0x8036}, {0x2134, 0x40b2}, {0x2136, 0x01db}, {0x2138, 0x8038},
++	{0x213a, 0x40b2}, {0x213c, 0x017c}, {0x213e, 0x803a}, {0x2140, 0x40b2},
++	{0x2142, 0x02f8}, {0x2144, 0x803c}, {0x2146, 0x40b2}, {0x2148, 0x0474},
++	{0x214a, 0x803e}, {0x214c, 0x40b2}, {0x214e, 0x00c8}, {0x2150, 0x8058},
++	{0x2152, 0x40b2}, {0x2154, 0x1807}, {0x2156, 0x82a8}, {0x2158, 0x40b2},
++	{0x215a, 0x3540}, {0x215c, 0x82aa}, {0x215e, 0x40b2}, {0x2160, 0x3540},
++	{0x2162, 0x82ac}, {0x2164, 0x4382}, {0x2166, 0x82ae}, {0x2168, 0x4382},
++	{0x216a, 0x82b0}, {0x216c, 0x4382}, {0x216e, 0x82b2}, {0x2170, 0x40b2},
++	{0x2172, 0x0600}, {0x2174, 0x82b4}, {0x2176, 0x4382}, {0x2178, 0x82b6},
++	{0x217a, 0xb3e2}, {0x217c, 0x00d0}, {0x217e, 0x2002}, {0x2180, 0x4030},
++	{0x2182, 0xf686}, {0x2184, 0xb3d2}, {0x2186, 0x00d0}, {0x2188, 0x2409},
++	{0x218a, 0x12b0}, {0x218c, 0xea48}, {0x218e, 0x40f2}, {0x2190, 0x000a},
++	{0x2192, 0x0f90}, {0x2194, 0x43c2}, {0x2196, 0x0f82}, {0x2198, 0xc3e2},
++	{0x219a, 0x00d0}, {0x219c, 0x0900}, {0x219e, 0x7312}, {0x21a0, 0x4392},
++	{0x21a2, 0x7326}, {0x21a4, 0xd3e2}, {0x21a6, 0x00d0}, {0x21a8, 0x403f},
++	{0x21aa, 0x82ba}, {0x21ac, 0x42df}, {0x21ae, 0x008c}, {0x21b0, 0x0000},
++	{0x21b2, 0x434e}, {0x21b4, 0x93cf}, {0x21b6, 0x0000}, {0x21b8, 0x2001},
++	{0x21ba, 0x435e}, {0x21bc, 0x4ec2}, {0x21be, 0x82b8}, {0x21c0, 0xb3d2},
++	{0x21c2, 0x00d0}, {0x21c4, 0x2404}, {0x21c6, 0x12b0}, {0x21c8, 0xe9f8},
++	{0x21ca, 0x12b0}, {0x21cc, 0xea28}, {0x21ce, 0x43d2}, {0x21d0, 0x0f82},
++	{0x21d2, 0x0cff}, {0x21d4, 0x0cff}, {0x21d6, 0x0cff}, {0x21d8, 0x0cff},
++	{0x21da, 0x0cff}, {0x21dc, 0x0cff}, {0x21de, 0x0cff}, {0x21e0, 0x0cff},
++	{0x21e2, 0x0cff}, {0x21e4, 0x0cff}, {0x21e6, 0x0cff}, {0x21e8, 0x0cff},
++	{0x21ea, 0x0cff}, {0x21ec, 0x0cff}, {0x21ee, 0x0cff}, {0x21f0, 0x0cff},
++	{0x21f2, 0x0cff}, {0x21f4, 0x0cff}, {0x21f6, 0x40f2}, {0x21f8, 0x000e},
++	{0x21fa, 0x0f90}, {0x21fc, 0x4392}, {0x21fe, 0x7326}, {0x2200, 0x90f2},
++	{0x2202, 0x0010}, {0x2204, 0x00be}, {0x2206, 0x2528}, {0x2208, 0x403b},
++	{0x220a, 0x7f10}, {0x220c, 0x439b}, {0x220e, 0x0000}, {0x2210, 0x403f},
++	{0x2212, 0xf0ee}, {0x2214, 0x12b0}, {0x2216, 0xe000}, {0x2218, 0x438b},
++	{0x221a, 0x0000}, {0x221c, 0x40b2}, {0x221e, 0x02bc}, {0x2220, 0x731e},
++	{0x2222, 0x12b0}, {0x2224, 0xe0f8}, {0x2226, 0x40b2}, {0x2228, 0x0005},
++	{0x222a, 0x7320}, {0x222c, 0x4392}, {0x222e, 0x7326}, {0x2230, 0x12b0},
++	{0x2232, 0xf82a}, {0x2234, 0x40b2}, {0x2236, 0x0034}, {0x2238, 0x7900},
++	{0x223a, 0x4392}, {0x223c, 0x079a}, {0x223e, 0x40b2}, {0x2240, 0x0009},
++	{0x2242, 0x079b}, {0x2244, 0x43d2}, {0x2246, 0x0780}, {0x2248, 0x12b0},
++	{0x224a, 0xe83a}, {0x224c, 0x12b0}, {0x224e, 0xe132}, {0x2250, 0x12b0},
++	{0x2252, 0xfd26}, {0x2254, 0x12b0}, {0x2256, 0xf7b0}, {0x2258, 0x0261},
++	{0x225a, 0x0000}, {0x225c, 0x43c2}, {0x225e, 0x0780}, {0x2260, 0x4392},
++	{0x2262, 0x7326}, {0x2264, 0x12b0}, {0x2266, 0xe634}, {0x2268, 0x12b0},
++	{0x226a, 0xf6ec}, {0x226c, 0x40b2}, {0x226e, 0x0c01}, {0x2270, 0x7500},
++	{0x2272, 0x40b2}, {0x2274, 0x0803}, {0x2276, 0x7502}, {0x2278, 0x40b2},
++	{0x227a, 0x0807}, {0x227c, 0x7504}, {0x227e, 0x40b2}, {0x2280, 0x4803},
++	{0x2282, 0x7506}, {0x2284, 0x40b2}, {0x2286, 0x0801}, {0x2288, 0x7508},
++	{0x228a, 0x40b2}, {0x228c, 0x0805}, {0x228e, 0x750a}, {0x2290, 0x40b2},
++	{0x2292, 0x4801}, {0x2294, 0x750c}, {0x2296, 0x40b2}, {0x2298, 0x0803},
++	{0x229a, 0x750e}, {0x229c, 0x40b2}, {0x229e, 0x0802}, {0x22a0, 0x7510},
++	{0x22a2, 0x40b2}, {0x22a4, 0x0800}, {0x22a6, 0x7512}, {0x22a8, 0x4392},
++	{0x22aa, 0x7f06}, {0x22ac, 0x93c2}, {0x22ae, 0x82b8}, {0x22b0, 0x24ad},
++	{0x22b2, 0x43a2}, {0x22b4, 0x7f0a}, {0x22b6, 0x0800}, {0x22b8, 0x7f08},
++	{0x22ba, 0x40b2}, {0x22bc, 0x000e}, {0x22be, 0x7f00}, {0x22c0, 0x40b2},
++	{0x22c2, 0xf000}, {0x22c4, 0x7f02}, {0x22c6, 0x0800}, {0x22c8, 0x7f08},
++	{0x22ca, 0x40b2}, {0x22cc, 0x01e9}, {0x22ce, 0x7f00}, {0x22d0, 0x40b2},
++	{0x22d2, 0xf000}, {0x22d4, 0x7f02}, {0x22d6, 0x4392}, {0x22d8, 0x731c},
++	{0x22da, 0x40b2}, {0x22dc, 0x8098}, {0x22de, 0x7a00}, {0x22e0, 0x40b2},
++	{0x22e2, 0x0080}, {0x22e4, 0x7a02}, {0x22e6, 0x40b2}, {0x22e8, 0x0304},
++	{0x22ea, 0x7a08}, {0x22ec, 0x93c2}, {0x22ee, 0x82be}, {0x22f0, 0x240c},
++	{0x22f2, 0x430c}, {0x22f4, 0x4c0e}, {0x22f6, 0x5e0e}, {0x22f8, 0x4e0f},
++	{0x22fa, 0x510f}, {0x22fc, 0x4e9f}, {0x22fe, 0x0b00}, {0x2300, 0x0000},
++	{0x2302, 0x531c}, {0x2304, 0x903c}, {0x2306, 0x0016}, {0x2308, 0x3bf5},
++	{0x230a, 0xb2e2}, {0x230c, 0x00d0}, {0x230e, 0x240f}, {0x2310, 0x430c},
++	{0x2312, 0x903c}, {0x2314, 0x0009}, {0x2316, 0x2406}, {0x2318, 0x4c0e},
++	{0x231a, 0x5e0e}, {0x231c, 0x4e0f}, {0x231e, 0x510f}, {0x2320, 0x4fae},
++	{0x2322, 0x0b80}, {0x2324, 0x0c0a}, {0x2326, 0x531c}, {0x2328, 0x903c},
++	{0x232a, 0x0016}, {0x232c, 0x3bf2}, {0x232e, 0x93c2}, {0x2330, 0x82be},
++	{0x2332, 0x2009}, {0x2334, 0x0b00}, {0x2336, 0x7302}, {0x2338, 0x0258},
++	{0x233a, 0x0900}, {0x233c, 0x7308}, {0x233e, 0x12b0}, {0x2340, 0xe634},
++	{0x2342, 0x12b0}, {0x2344, 0xf6ec}, {0x2346, 0x12b0}, {0x2348, 0xe4c2},
++	{0x234a, 0x12b0}, {0x234c, 0xfbb0}, {0x234e, 0x12b0}, {0x2350, 0xfc06},
++	{0x2352, 0x40b2}, {0x2354, 0x0033}, {0x2356, 0x7402}, {0x2358, 0x42b2},
++	{0x235a, 0x7706}, {0x235c, 0x93c2}, {0x235e, 0x82ba}, {0x2360, 0x2403},
++	{0x2362, 0x40b2}, {0x2364, 0x0010}, {0x2366, 0x7706}, {0x2368, 0x0900},
++	{0x236a, 0x7328}, {0x236c, 0x425f}, {0x236e, 0x82bf}, {0x2370, 0x4f82},
++	{0x2372, 0x7114}, {0x2374, 0x40b2}, {0x2376, 0x0043}, {0x2378, 0x7402},
++	{0x237a, 0x4392}, {0x237c, 0x7f0c}, {0x237e, 0x4392}, {0x2380, 0x7f10},
++	{0x2382, 0x4392}, {0x2384, 0x770a}, {0x2386, 0x4392}, {0x2388, 0x770e},
++	{0x238a, 0x9392}, {0x238c, 0x7114}, {0x238e, 0x200c}, {0x2390, 0x0800},
++	{0x2392, 0x7118}, {0x2394, 0xb3d2}, {0x2396, 0x0c83}, {0x2398, 0x2402},
++	{0x239a, 0x12b0}, {0x239c, 0xf900}, {0x239e, 0x0900}, {0x23a0, 0x7112},
++	{0x23a2, 0x12b0}, {0x23a4, 0xe21e}, {0x23a6, 0x3ff1}, {0x23a8, 0x0b00},
++	{0x23aa, 0x7302}, {0x23ac, 0x0000}, {0x23ae, 0x4292}, {0x23b0, 0x7100},
++	{0x23b2, 0x805a}, {0x23b4, 0x93a2}, {0x23b6, 0x7114}, {0x23b8, 0x2407},
++	{0x23ba, 0x12b0}, {0x23bc, 0xe21e}, {0x23be, 0x930f}, {0x23c0, 0x27e4},
++	{0x23c2, 0x43c2}, {0x23c4, 0x82be}, {0x23c6, 0x3f92}, {0x23c8, 0x421f},
++	{0x23ca, 0x805a}, {0x23cc, 0x903f}, {0x23ce, 0x0030}, {0x23d0, 0x2bf4},
++	{0x23d2, 0x9382}, {0x23d4, 0x7112}, {0x23d6, 0x23f1}, {0x23d8, 0x503f},
++	{0x23da, 0xffd0}, {0x23dc, 0x4f82}, {0x23de, 0x7a04}, {0x23e0, 0x43b2},
++	{0x23e2, 0x7a06}, {0x23e4, 0x93c2}, {0x23e6, 0x82ba}, {0x23e8, 0x2408},
++	{0x23ea, 0x93c2}, {0x23ec, 0x82bd}, {0x23ee, 0x240a}, {0x23f0, 0x421f},
++	{0x23f2, 0x7a04}, {0x23f4, 0x832f}, {0x23f6, 0x4f82}, {0x23f8, 0x7a06},
++	{0x23fa, 0x4392}, {0x23fc, 0x7a0a}, {0x23fe, 0x0800}, {0x2400, 0x7a0a},
++	{0x2402, 0x3fdb}, {0x2404, 0x421f}, {0x2406, 0x7a04}, {0x2408, 0x532f},
++	{0x240a, 0x3ff5}, {0x240c, 0x93c2}, {0x240e, 0x82ba}, {0x2410, 0x2762},
++	{0x2412, 0x42a2}, {0x2414, 0x7f0a}, {0x2416, 0x0800}, {0x2418, 0x7f08},
++	{0x241a, 0x40b2}, {0x241c, 0x000e}, {0x241e, 0x7f00}, {0x2420, 0x40b2},
++	{0x2422, 0xf076}, {0x2424, 0x7f02}, {0x2426, 0x0800}, {0x2428, 0x7f08},
++	{0x242a, 0x40b2}, {0x242c, 0x018a}, {0x242e, 0x7f00}, {0x2430, 0x40b2},
++	{0x2432, 0xf076}, {0x2434, 0x7f02}, {0x2436, 0x0800}, {0x2438, 0x7f08},
++	{0x243a, 0x40b2}, {0x243c, 0x0306}, {0x243e, 0x7f00}, {0x2440, 0x40b2},
++	{0x2442, 0xf076}, {0x2444, 0x7f02}, {0x2446, 0x0800}, {0x2448, 0x7f08},
++	{0x244a, 0x40b2}, {0x244c, 0x0482}, {0x244e, 0x7f00}, {0x2450, 0x40b2},
++	{0x2452, 0xf076}, {0x2454, 0x7f02}, {0x2456, 0x3f3f}, {0x2458, 0x43d2},
++	{0x245a, 0x0780}, {0x245c, 0x4392}, {0x245e, 0x760e}, {0x2460, 0x9382},
++	{0x2462, 0x760c}, {0x2464, 0x2002}, {0x2466, 0x0c64}, {0x2468, 0x3ffb},
++	{0x246a, 0x421f}, {0x246c, 0x760a}, {0x246e, 0x932f}, {0x2470, 0x202c},
++	{0x2472, 0x421b}, {0x2474, 0x078a}, {0x2476, 0x4b82}, {0x2478, 0x7600},
++	{0x247a, 0x0260}, {0x247c, 0x0000}, {0x247e, 0x0c56}, {0x2480, 0x0240},
++	{0x2482, 0x0000}, {0x2484, 0x0260}, {0x2486, 0x0000}, {0x2488, 0x0c1a},
++	{0x248a, 0x903b}, {0x248c, 0x1000}, {0x248e, 0x280f}, {0x2490, 0x40b2},
++	{0x2492, 0x1005}, {0x2494, 0x7600}, {0x2496, 0x4382}, {0x2498, 0x7602},
++	{0x249a, 0x0262}, {0x249c, 0x0000}, {0x249e, 0x0222}, {0x24a0, 0x0000},
++	{0x24a2, 0x0262}, {0x24a4, 0x0000}, {0x24a6, 0x0260}, {0x24a8, 0x0000},
++	{0x24aa, 0x4b0a}, {0x24ac, 0x3fd7}, {0x24ae, 0x40b2}, {0x24b0, 0x0005},
++	{0x24b2, 0x7600}, {0x24b4, 0x4382}, {0x24b6, 0x7602}, {0x24b8, 0x0262},
++	{0x24ba, 0x0000}, {0x24bc, 0x0222}, {0x24be, 0x0000}, {0x24c0, 0x0262},
++	{0x24c2, 0x0000}, {0x24c4, 0x0260}, {0x24c6, 0x0000}, {0x24c8, 0x3ff0},
++	{0x24ca, 0x903f}, {0x24cc, 0x0003}, {0x24ce, 0x28cc}, {0x24d0, 0x903f},
++	{0x24d2, 0x0102}, {0x24d4, 0x20a1}, {0x24d6, 0x43c2}, {0x24d8, 0x078c},
++	{0x24da, 0x425f}, {0x24dc, 0x0786}, {0x24de, 0x4f48}, {0x24e0, 0x93d2},
++	{0x24e2, 0x078f}, {0x24e4, 0x2497}, {0x24e6, 0x425f}, {0x24e8, 0x078f},
++	{0x24ea, 0x4f49}, {0x24ec, 0x4b0e}, {0x24ee, 0x108e}, {0x24f0, 0xf37e},
++	{0x24f2, 0xc312}, {0x24f4, 0x100e}, {0x24f6, 0x110e}, {0x24f8, 0x110e},
++	{0x24fa, 0x110e}, {0x24fc, 0x4a0f}, {0x24fe, 0x108f}, {0x2500, 0xf37f},
++	{0x2502, 0xc312}, {0x2504, 0x100f}, {0x2506, 0x110f}, {0x2508, 0x110f},
++	{0x250a, 0x110f}, {0x250c, 0x9f0e}, {0x250e, 0x241c}, {0x2510, 0x0261},
++	{0x2512, 0x0000}, {0x2514, 0x4b82}, {0x2516, 0x7600}, {0x2518, 0x0260},
++	{0x251a, 0x0000}, {0x251c, 0x0c56}, {0x251e, 0x0240}, {0x2520, 0x0000},
++	{0x2522, 0x0260}, {0x2524, 0x0000}, {0x2526, 0x0c1a}, {0x2528, 0x903b},
++	{0x252a, 0x1000}, {0x252c, 0x2865}, {0x252e, 0x40b2}, {0x2530, 0x1005},
++	{0x2532, 0x7600}, {0x2534, 0x4382}, {0x2536, 0x7602}, {0x2538, 0x0262},
++	{0x253a, 0x0000}, {0x253c, 0x0222}, {0x253e, 0x0000}, {0x2540, 0x0262},
++	{0x2542, 0x0000}, {0x2544, 0x0260}, {0x2546, 0x0000}, {0x2548, 0x430c},
++	{0x254a, 0x431f}, {0x254c, 0x4c0e}, {0x254e, 0x930e}, {0x2550, 0x2403},
++	{0x2552, 0x5f0f}, {0x2554, 0x831e}, {0x2556, 0x23fd}, {0x2558, 0xf80f},
++	{0x255a, 0x2446}, {0x255c, 0x430f}, {0x255e, 0x990f}, {0x2560, 0x2c2b},
++	{0x2562, 0x4b82}, {0x2564, 0x7600}, {0x2566, 0x4c82}, {0x2568, 0x7602},
++	{0x256a, 0x4882}, {0x256c, 0x7604}, {0x256e, 0x0264}, {0x2570, 0x0000},
++	{0x2572, 0x0224}, {0x2574, 0x0000}, {0x2576, 0x0264}, {0x2578, 0x0000},
++	{0x257a, 0x0260}, {0x257c, 0x0000}, {0x257e, 0x0268}, {0x2580, 0x0000},
++	{0x2582, 0x0c4c}, {0x2584, 0x02e8}, {0x2586, 0x0000}, {0x2588, 0x0c99},
++	{0x258a, 0x02a8}, {0x258c, 0x0000}, {0x258e, 0x0c99}, {0x2590, 0x0c99},
++	{0x2592, 0x0c99}, {0x2594, 0x0c99}, {0x2596, 0x0c99}, {0x2598, 0x0c99},
++	{0x259a, 0x0c99}, {0x259c, 0x0c99}, {0x259e, 0x0c00}, {0x25a0, 0x02e8},
++	{0x25a2, 0x0000}, {0x25a4, 0x0c99}, {0x25a6, 0x0268}, {0x25a8, 0x0000},
++	{0x25aa, 0x0c56}, {0x25ac, 0x0260}, {0x25ae, 0x0000}, {0x25b0, 0x0c56},
++	{0x25b2, 0x531f}, {0x25b4, 0x990f}, {0x25b6, 0x2bd5}, {0x25b8, 0x4c82},
++	{0x25ba, 0x7602}, {0x25bc, 0x4b82}, {0x25be, 0x7600}, {0x25c0, 0x0270},
++	{0x25c2, 0x0000}, {0x25c4, 0x0c19}, {0x25c6, 0x0270}, {0x25c8, 0x0001},
++	{0x25ca, 0x421f}, {0x25cc, 0x7606}, {0x25ce, 0x4f4e}, {0x25d0, 0x431f},
++	{0x25d2, 0x4c0d}, {0x25d4, 0x930d}, {0x25d6, 0x2403}, {0x25d8, 0x5f0f},
++	{0x25da, 0x831d}, {0x25dc, 0x23fd}, {0x25de, 0xff4e}, {0x25e0, 0xdec2},
++	{0x25e2, 0x078c}, {0x25e4, 0x0260}, {0x25e6, 0x0000}, {0x25e8, 0x531c},
++	{0x25ea, 0x923c}, {0x25ec, 0x3bae}, {0x25ee, 0x0260}, {0x25f0, 0x0000},
++	{0x25f2, 0x4b0a}, {0x25f4, 0x531b}, {0x25f6, 0x3f32}, {0x25f8, 0x40b2},
++	{0x25fa, 0x0005}, {0x25fc, 0x7600}, {0x25fe, 0x4382}, {0x2600, 0x7602},
++	{0x2602, 0x0262}, {0x2604, 0x0000}, {0x2606, 0x0222}, {0x2608, 0x0000},
++	{0x260a, 0x0262}, {0x260c, 0x0000}, {0x260e, 0x0260}, {0x2610, 0x0000},
++	{0x2612, 0x3f9a}, {0x2614, 0x4329}, {0x2616, 0x3f6a}, {0x2618, 0x903f},
++	{0x261a, 0x0201}, {0x261c, 0x231f}, {0x261e, 0x531b}, {0x2620, 0x4b0e},
++	{0x2622, 0x108e}, {0x2624, 0xf37e}, {0x2626, 0xc312}, {0x2628, 0x100e},
++	{0x262a, 0x110e}, {0x262c, 0x110e}, {0x262e, 0x110e}, {0x2630, 0x4a0f},
++	{0x2632, 0x108f}, {0x2634, 0xf37f}, {0x2636, 0xc312}, {0x2638, 0x100f},
++	{0x263a, 0x110f}, {0x263c, 0x110f}, {0x263e, 0x110f}, {0x2640, 0x9f0e},
++	{0x2642, 0x240c}, {0x2644, 0x0261}, {0x2646, 0x0000}, {0x2648, 0x4b82},
++	{0x264a, 0x7600}, {0x264c, 0x0260}, {0x264e, 0x0000}, {0x2650, 0x0c56},
++	{0x2652, 0x0240}, {0x2654, 0x0000}, {0x2656, 0x0260}, {0x2658, 0x0000},
++	{0x265a, 0x0c1a}, {0x265c, 0x4b0f}, {0x265e, 0x12b0}, {0x2660, 0xe84c},
++	{0x2662, 0x4fc2}, {0x2664, 0x0788}, {0x2666, 0x3f21}, {0x2668, 0x931f},
++	{0x266a, 0x22f8}, {0x266c, 0x421b}, {0x266e, 0x078a}, {0x2670, 0x4b82},
++	{0x2672, 0x7600}, {0x2674, 0x0260}, {0x2676, 0x0000}, {0x2678, 0x0c56},
++	{0x267a, 0x0240}, {0x267c, 0x0000}, {0x267e, 0x0260}, {0x2680, 0x0000},
++	{0x2682, 0x0c1a}, {0x2684, 0x3feb}, {0x2686, 0xb3d2}, {0x2688, 0x00d0},
++	{0x268a, 0x2002}, {0x268c, 0x4030}, {0x268e, 0xf19c}, {0x2690, 0x12b0},
++	{0x2692, 0xe9dc}, {0x2694, 0x4030}, {0x2696, 0xf19c}, {0x2698, 0x40b2},
++	{0x269a, 0x0021}, {0x269c, 0x8034}, {0x269e, 0x40b2}, {0x26a0, 0x0042},
++	{0x26a2, 0x8036}, {0x26a4, 0x4030}, {0x26a6, 0xf134}, {0x26a8, 0x40b2},
++	{0x26aa, 0x003a}, {0x26ac, 0x8034}, {0x26ae, 0x40b2}, {0x26b0, 0x0074},
++	{0x26b2, 0x8036}, {0x26b4, 0x4030}, {0x26b6, 0xf134}, {0x26b8, 0x5031},
++	{0x26ba, 0x002a}, {0x26bc, 0x4030}, {0x26be, 0xff1a}, {0x26c0, 0x1202},
++	{0x26c2, 0xc232}, {0x26c4, 0x4303}, {0x26c6, 0x4f82}, {0x26c8, 0x0130},
++	{0x26ca, 0x4e82}, {0x26cc, 0x0138}, {0x26ce, 0x421e}, {0x26d0, 0x013a},
++	{0x26d2, 0x421f}, {0x26d4, 0x013c}, {0x26d6, 0x4132}, {0x26d8, 0x108e},
++	{0x26da, 0x108f}, {0x26dc, 0xef4e}, {0x26de, 0xef0e}, {0x26e0, 0xf37f},
++	{0x26e2, 0xc312}, {0x26e4, 0x100f}, {0x26e6, 0x100e}, {0x26e8, 0x4e0f},
++	{0x26ea, 0x4130}, {0x26ec, 0x421e}, {0x26ee, 0x0588}, {0x26f0, 0x421f},
++	{0x26f2, 0x0580}, {0x26f4, 0x12b0}, {0x26f6, 0xf6c0}, {0x26f8, 0x4f82},
++	{0x26fa, 0x0590}, {0x26fc, 0x421e}, {0x26fe, 0x058a}, {0x2700, 0x421f},
++	{0x2702, 0x0582}, {0x2704, 0x12b0}, {0x2706, 0xf6c0}, {0x2708, 0x4f82},
++	{0x270a, 0x0592}, {0x270c, 0x421e}, {0x270e, 0x058c}, {0x2710, 0x421f},
++	{0x2712, 0x0584}, {0x2714, 0x12b0}, {0x2716, 0xf6c0}, {0x2718, 0x4f82},
++	{0x271a, 0x0594}, {0x271c, 0x421e}, {0x271e, 0x058e}, {0x2720, 0x421f},
++	{0x2722, 0x0586}, {0x2724, 0x12b0}, {0x2726, 0xf6c0}, {0x2728, 0x4f82},
++	{0x272a, 0x0596}, {0x272c, 0x4292}, {0x272e, 0x82d2}, {0x2730, 0x82d4},
++	{0x2732, 0x430e}, {0x2734, 0xb392}, {0x2736, 0x732a}, {0x2738, 0x2003},
++	{0x273a, 0xb3a2}, {0x273c, 0x732a}, {0x273e, 0x2401}, {0x2740, 0x431e},
++	{0x2742, 0x4e82}, {0x2744, 0x82d2}, {0x2746, 0xb2f2}, {0x2748, 0x00d0},
++	{0x274a, 0x2427}, {0x274c, 0x421f}, {0x274e, 0x00ba}, {0x2750, 0x43d2},
++	{0x2752, 0x0598}, {0x2754, 0x4f82}, {0x2756, 0x0b92}, {0x2758, 0x0c0a},
++	{0x275a, 0xb2e2}, {0x275c, 0x0710}, {0x275e, 0x241a}, {0x2760, 0x425e},
++	{0x2762, 0x0711}, {0x2764, 0xb3e2}, {0x2766, 0x0710}, {0x2768, 0x2406},
++	{0x276a, 0x421f}, {0x276c, 0x0084}, {0x276e, 0x9f82}, {0x2770, 0x0712},
++	{0x2772, 0x2c0e}, {0x2774, 0x435e}, {0x2776, 0xb3d2}, {0x2778, 0x0710},
++	{0x277a, 0x2407}, {0x277c, 0x434f}, {0x277e, 0x934e}, {0x2780, 0x2001},
++	{0x2782, 0x435f}, {0x2784, 0x4fc2}, {0x2786, 0x00ca}, {0x2788, 0x4130},
++	{0x278a, 0x4ec2}, {0x278c, 0x00ca}, {0x278e, 0x4130}, {0x2790, 0x434e},
++	{0x2792, 0x3ff1}, {0x2794, 0x425e}, {0x2796, 0x00ca}, {0x2798, 0x3fe5},
++	{0x279a, 0x421f}, {0x279c, 0x00ba}, {0x279e, 0x5f0f}, {0x27a0, 0x503f},
++	{0x27a2, 0x0010}, {0x27a4, 0x903f}, {0x27a6, 0x0200}, {0x27a8, 0x2bd3},
++	{0x27aa, 0x403f}, {0x27ac, 0x01ff}, {0x27ae, 0x3fd0}, {0x27b0, 0x120b},
++	{0x27b2, 0x120a}, {0x27b4, 0x1209}, {0x27b6, 0x1208}, {0x27b8, 0x4308},
++	{0x27ba, 0x4309}, {0x27bc, 0x5039}, {0x27be, 0x0030}, {0x27c0, 0x490f},
++	{0x27c2, 0x12b0}, {0x27c4, 0xe84c}, {0x27c6, 0x4f0a}, {0x27c8, 0x5319},
++	{0x27ca, 0x490f}, {0x27cc, 0x12b0}, {0x27ce, 0xe84c}, {0x27d0, 0x4f0b},
++	{0x27d2, 0x5319}, {0x27d4, 0x490f}, {0x27d6, 0x12b0}, {0x27d8, 0xe84c},
++	{0x27da, 0x4f0e}, {0x27dc, 0x480d}, {0x27de, 0x5d0d}, {0x27e0, 0x5e0e},
++	{0x27e2, 0x5e0e}, {0x27e4, 0x5e0e}, {0x27e6, 0x5e0e}, {0x27e8, 0x4b0f},
++	{0x27ea, 0xc312}, {0x27ec, 0x100f}, {0x27ee, 0x110f}, {0x27f0, 0x110f},
++	{0x27f2, 0x110f}, {0x27f4, 0x5f0e}, {0x27f6, 0xf03e}, {0x27f8, 0x0fff},
++	{0x27fa, 0x4e8d}, {0x27fc, 0x8098}, {0x27fe, 0x5318}, {0x2800, 0x480e},
++	{0x2802, 0x5e0e}, {0x2804, 0x4b0f}, {0x2806, 0xf37f}, {0x2808, 0x108f},
++	{0x280a, 0x5a0f}, {0x280c, 0xf03f}, {0x280e, 0x0fff}, {0x2810, 0x4f8e},
++	{0x2812, 0x8098}, {0x2814, 0x5318}, {0x2816, 0x5039}, {0x2818, 0xffd1},
++	{0x281a, 0x9039}, {0x281c, 0x0180}, {0x281e, 0x2bce}, {0x2820, 0x4138},
++	{0x2822, 0x4139}, {0x2824, 0x413a}, {0x2826, 0x413b}, {0x2828, 0x4130},
++	{0x282a, 0x120b}, {0x282c, 0x120a}, {0x282e, 0x1209}, {0x2830, 0x1208},
++	{0x2832, 0x1207}, {0x2834, 0x1206}, {0x2836, 0x403e}, {0x2838, 0x009e},
++	{0x283a, 0x4e6f}, {0x283c, 0xc312}, {0x283e, 0x104f}, {0x2840, 0x114f},
++	{0x2842, 0x114f}, {0x2844, 0x114f}, {0x2846, 0x4f48}, {0x2848, 0x4e6f},
++	{0x284a, 0xf07f}, {0x284c, 0x000f}, {0x284e, 0xf37f}, {0x2850, 0x5f08},
++	{0x2852, 0x403e}, {0x2854, 0x009f}, {0x2856, 0x4e6f}, {0x2858, 0xc312},
++	{0x285a, 0x104f}, {0x285c, 0x114f}, {0x285e, 0x114f}, {0x2860, 0x114f},
++	{0x2862, 0xf37f}, {0x2864, 0x5f08}, {0x2866, 0x4e6f}, {0x2868, 0xf07f},
++	{0x286a, 0x000f}, {0x286c, 0xf37f}, {0x286e, 0x5f08}, {0x2870, 0x1108},
++	{0x2872, 0x1108}, {0x2874, 0x403e}, {0x2876, 0x00b2}, {0x2878, 0x4e6f},
++	{0x287a, 0xc312}, {0x287c, 0x104f}, {0x287e, 0x114f}, {0x2880, 0x114f},
++	{0x2882, 0x114f}, {0x2884, 0x4f49}, {0x2886, 0x4e6f}, {0x2888, 0xf07f},
++	{0x288a, 0x000f}, {0x288c, 0xf37f}, {0x288e, 0x5f09}, {0x2890, 0x403e},
++	{0x2892, 0x00b3}, {0x2894, 0x4e6f}, {0x2896, 0xc312}, {0x2898, 0x104f},
++	{0x289a, 0x114f}, {0x289c, 0x114f}, {0x289e, 0x114f}, {0x28a0, 0xf37f},
++	{0x28a2, 0x5f09}, {0x28a4, 0x4e6f}, {0x28a6, 0xf07f}, {0x28a8, 0x000f},
++	{0x28aa, 0xf37f}, {0x28ac, 0x5f09}, {0x28ae, 0x1109}, {0x28b0, 0x1109},
++	{0x28b2, 0x4036}, {0x28b4, 0x0098}, {0x28b6, 0x4037}, {0x28b8, 0x0092},
++	{0x28ba, 0x462f}, {0x28bc, 0x872f}, {0x28be, 0x531f}, {0x28c0, 0x4f82},
++	{0x28c2, 0x0a86}, {0x28c4, 0x421f}, {0x28c6, 0x00ac}, {0x28c8, 0x821f},
++	{0x28ca, 0x00a6}, {0x28cc, 0x531f}, {0x28ce, 0x4f0c}, {0x28d0, 0x490a},
++	{0x28d2, 0x12b0}, {0x28d4, 0xff46}, {0x28d6, 0x4c82}, {0x28d8, 0x0a88},
++	{0x28da, 0x494f}, {0x28dc, 0x5f4f}, {0x28de, 0x5f4f}, {0x28e0, 0x5f4f},
++	{0x28e2, 0x5f4f}, {0x28e4, 0xd84f}, {0x28e6, 0x4fc2}, {0x28e8, 0x0a8e},
++	{0x28ea, 0x47a2}, {0x28ec, 0x0a8c}, {0x28ee, 0x46a2}, {0x28f0, 0x0a9e},
++	{0x28f2, 0x4136}, {0x28f4, 0x4137}, {0x28f6, 0x4138}, {0x28f8, 0x4139},
++	{0x28fa, 0x413a}, {0x28fc, 0x413b}, {0x28fe, 0x4130}, {0x2900, 0x421e},
++	{0x2902, 0x0cb4}, {0x2904, 0x421f}, {0x2906, 0x0cb2}, {0x2908, 0x12b0},
++	{0x290a, 0xe86c}, {0x290c, 0x421d}, {0x290e, 0x0caa}, {0x2910, 0x1243},
++	{0x2912, 0x1230}, {0x2914, 0x8050}, {0x2916, 0x403c}, {0x2918, 0x82c2},
++	{0x291a, 0x12b0}, {0x291c, 0xf9a8}, {0x291e, 0x4f82}, {0x2920, 0x0c9a},
++	{0x2922, 0x4292}, {0x2924, 0x8050}, {0x2926, 0x0cd6}, {0x2928, 0x421e},
++	{0x292a, 0x0cb8}, {0x292c, 0x421f}, {0x292e, 0x0cb6}, {0x2930, 0x12b0},
++	{0x2932, 0xe86c}, {0x2934, 0x421d}, {0x2936, 0x0cac}, {0x2938, 0x1253},
++	{0x293a, 0x1230}, {0x293c, 0x8052}, {0x293e, 0x403c}, {0x2940, 0x82c6},
++	{0x2942, 0x12b0}, {0x2944, 0xf9a8}, {0x2946, 0x4f82}, {0x2948, 0x0c9c},
++	{0x294a, 0x4292}, {0x294c, 0x8052}, {0x294e, 0x0cd8}, {0x2950, 0x421e},
++	{0x2952, 0x0cbc}, {0x2954, 0x421f}, {0x2956, 0x0cba}, {0x2958, 0x12b0},
++	{0x295a, 0xe86c}, {0x295c, 0x421d}, {0x295e, 0x0cae}, {0x2960, 0x1263},
++	{0x2962, 0x1230}, {0x2964, 0x8054}, {0x2966, 0x403c}, {0x2968, 0x82ca},
++	{0x296a, 0x12b0}, {0x296c, 0xf9a8}, {0x296e, 0x4f82}, {0x2970, 0x0c9e},
++	{0x2972, 0x4292}, {0x2974, 0x8054}, {0x2976, 0x0cda}, {0x2978, 0x421e},
++	{0x297a, 0x0cc0}, {0x297c, 0x421f}, {0x297e, 0x0cbe}, {0x2980, 0x12b0},
++	{0x2982, 0xe86c}, {0x2984, 0x421d}, {0x2986, 0x0cb0}, {0x2988, 0x1270},
++	{0x298a, 0x0003}, {0x298c, 0x1230}, {0x298e, 0x8056}, {0x2990, 0x403c},
++	{0x2992, 0x82ce}, {0x2994, 0x12b0}, {0x2996, 0xf9a8}, {0x2998, 0x4f82},
++	{0x299a, 0x0ca0}, {0x299c, 0x4292}, {0x299e, 0x8056}, {0x29a0, 0x0cdc},
++	{0x29a2, 0x5031}, {0x29a4, 0x0010}, {0x29a6, 0x4130}, {0x29a8, 0x120b},
++	{0x29aa, 0x120a}, {0x29ac, 0x1209}, {0x29ae, 0x1208}, {0x29b0, 0x1207},
++	{0x29b2, 0x1206}, {0x29b4, 0x1205}, {0x29b6, 0x1204}, {0x29b8, 0x8031},
++	{0x29ba, 0x000c}, {0x29bc, 0x403b}, {0x29be, 0x001e}, {0x29c0, 0x510b},
++	{0x29c2, 0x4e81}, {0x29c4, 0x0000}, {0x29c6, 0x4f81}, {0x29c8, 0x0002},
++	{0x29ca, 0x4c81}, {0x29cc, 0x0004}, {0x29ce, 0x4ba1}, {0x29d0, 0x0006},
++	{0x29d2, 0x4bd1}, {0x29d4, 0x0002}, {0x29d6, 0x0008}, {0x29d8, 0xb3e2},
++	{0x29da, 0x0c80}, {0x29dc, 0x434f}, {0x29de, 0x634f}, {0x29e0, 0x4fc1},
++	{0x29e2, 0x000a}, {0x29e4, 0x43c1}, {0x29e6, 0x000b}, {0x29e8, 0x4d06},
++	{0x29ea, 0x4307}, {0x29ec, 0x412c}, {0x29ee, 0x411d}, {0x29f0, 0x0002},
++	{0x29f2, 0x460a}, {0x29f4, 0x470b}, {0x29f6, 0x12b0}, {0x29f8, 0xff62},
++	{0x29fa, 0x4c04}, {0x29fc, 0x4d05}, {0x29fe, 0x4c0a}, {0x2a00, 0x4d0b},
++	{0x2a02, 0x460c}, {0x2a04, 0x470d}, {0x2a06, 0x1202}, {0x2a08, 0xc232},
++	{0x2a0a, 0x12b0}, {0x2a0c, 0xff1e}, {0x2a0e, 0x4132}, {0x2a10, 0x412b},
++	{0x2a12, 0x411c}, {0x2a14, 0x0002}, {0x2a16, 0x8e0b}, {0x2a18, 0x7f0c},
++	{0x2a1a, 0x4b0e}, {0x2a1c, 0x4c0f}, {0x2a1e, 0xee4f}, {0x2a20, 0xee0f},
++	{0x2a22, 0x108f}, {0x2a24, 0xf37e}, {0x2a26, 0x108e}, {0x2a28, 0x5e0e},
++	{0x2a2a, 0x6f0f}, {0x2a2c, 0x5e0e}, {0x2a2e, 0x6f0f}, {0x2a30, 0x5e0e},
++	{0x2a32, 0x6f0f}, {0x2a34, 0x4e0c}, {0x2a36, 0x4f0d}, {0x2a38, 0x460a},
++	{0x2a3a, 0x470b}, {0x2a3c, 0x12b0}, {0x2a3e, 0xff62}, {0x2a40, 0x4c07},
++	{0x2a42, 0x4d08}, {0x2a44, 0xe445}, {0x2a46, 0xe405}, {0x2a48, 0x1085},
++	{0x2a4a, 0xf374}, {0x2a4c, 0x1084}, {0x2a4e, 0x5404}, {0x2a50, 0x6505},
++	{0x2a52, 0x5404}, {0x2a54, 0x6505}, {0x2a56, 0x5404}, {0x2a58, 0x6505},
++	{0x2a5a, 0xf037}, {0x2a5c, 0x07ff}, {0x2a5e, 0xf308}, {0x2a60, 0xd704},
++	{0x2a62, 0xd805}, {0x2a64, 0x93c1}, {0x2a66, 0x0008}, {0x2a68, 0x206e},
++	{0x2a6a, 0x421e}, {0x2a6c, 0x0220}, {0x2a6e, 0xf03e}, {0x2a70, 0x0fff},
++	{0x2a72, 0x421f}, {0x2a74, 0x00ba}, {0x2a76, 0x503f}, {0x2a78, 0x0010},
++	{0x2a7a, 0x903f}, {0x2a7c, 0x0101}, {0x2a7e, 0x2802}, {0x2a80, 0x403f},
++	{0x2a82, 0x0100}, {0x2a84, 0x1202}, {0x2a86, 0xc232}, {0x2a88, 0x4303},
++	{0x2a8a, 0x4f82}, {0x2a8c, 0x0130}, {0x2a8e, 0x4e82}, {0x2a90, 0x0138},
++	{0x2a92, 0x421e}, {0x2a94, 0x013a}, {0x2a96, 0x421f}, {0x2a98, 0x013c},
++	{0x2a9a, 0x4132}, {0x2a9c, 0x4e0a}, {0x2a9e, 0x4f0b}, {0x2aa0, 0x108a},
++	{0x2aa2, 0x108b}, {0x2aa4, 0xeb4a}, {0x2aa6, 0xeb0a}, {0x2aa8, 0xf37b},
++	{0x2aaa, 0xc312}, {0x2aac, 0x100b}, {0x2aae, 0x100a}, {0x2ab0, 0x110b},
++	{0x2ab2, 0x100a}, {0x2ab4, 0x9381}, {0x2ab6, 0x000a}, {0x2ab8, 0x2443},
++	{0x2aba, 0xf03a}, {0x2abc, 0x03ff}, {0x2abe, 0xf30b}, {0x2ac0, 0x4a07},
++	{0x2ac2, 0x4b08}, {0x2ac4, 0x5707}, {0x2ac6, 0x6808}, {0x2ac8, 0x5707},
++	{0x2aca, 0x6808}, {0x2acc, 0x5707}, {0x2ace, 0x6808}, {0x2ad0, 0x5407},
++	{0x2ad2, 0x6508}, {0x2ad4, 0xf038}, {0x2ad6, 0x001f}, {0x2ad8, 0x9382},
++	{0x2ada, 0x82d2}, {0x2adc, 0x2043}, {0x2ade, 0x9382}, {0x2ae0, 0x82d4},
++	{0x2ae2, 0x2040}, {0x2ae4, 0x93c2}, {0x2ae6, 0x82be}, {0x2ae8, 0x203d},
++	{0x2aea, 0x4039}, {0x2aec, 0x0c98}, {0x2aee, 0x496f}, {0x2af0, 0x4f4e},
++	{0x2af2, 0x430f}, {0x2af4, 0x470a}, {0x2af6, 0x480b}, {0x2af8, 0x4e0c},
++	{0x2afa, 0x4f0d}, {0x2afc, 0x1202}, {0x2afe, 0xc232}, {0x2b00, 0x12b0},
++	{0x2b02, 0xff1e}, {0x2b04, 0x4132}, {0x2b06, 0x4e07}, {0x2b08, 0x4f08},
++	{0x2b0a, 0x496f}, {0x2b0c, 0x4f4e}, {0x2b0e, 0x403f}, {0x2b10, 0x0100},
++	{0x2b12, 0x8e0f}, {0x2b14, 0x4f0c}, {0x2b16, 0x4c0d}, {0x2b18, 0x5d0d},
++	{0x2b1a, 0x7d0d}, {0x2b1c, 0xe33d}, {0x2b1e, 0x411b}, {0x2b20, 0x0004},
++	{0x2b22, 0x4b3a}, {0x2b24, 0x4b2b}, {0x2b26, 0x1202}, {0x2b28, 0xc232},
++	{0x2b2a, 0x12b0}, {0x2b2c, 0xff1e}, {0x2b2e, 0x4132}, {0x2b30, 0x5e07},
++	{0x2b32, 0x6f08}, {0x2b34, 0x1087}, {0x2b36, 0x1088}, {0x2b38, 0xe847},
++	{0x2b3a, 0xe807}, {0x2b3c, 0xf378}, {0x2b3e, 0x3c12}, {0x2b40, 0x430a},
++	{0x2b42, 0x430b}, {0x2b44, 0x3fbd}, {0x2b46, 0x93d1}, {0x2b48, 0x0008},
++	{0x2b4a, 0x2409}, {0x2b4c, 0x93e1}, {0x2b4e, 0x0008}, {0x2b50, 0x2403},
++	{0x2b52, 0x421e}, {0x2b54, 0x0226}, {0x2b56, 0x3f8b}, {0x2b58, 0x421e},
++	{0x2b5a, 0x0224}, {0x2b5c, 0x3f88}, {0x2b5e, 0x421e}, {0x2b60, 0x0222},
++	{0x2b62, 0x3f85}, {0x2b64, 0x411c}, {0x2b66, 0x0004}, {0x2b68, 0x478c},
++	{0x2b6a, 0x0000}, {0x2b6c, 0x488c}, {0x2b6e, 0x0002}, {0x2b70, 0x470e},
++	{0x2b72, 0xf03e}, {0x2b74, 0x07ff}, {0x2b76, 0x411d}, {0x2b78, 0x0006},
++	{0x2b7a, 0x4e8d}, {0x2b7c, 0x0000}, {0x2b7e, 0x470e}, {0x2b80, 0x480f},
++	{0x2b82, 0xc312}, {0x2b84, 0x100f}, {0x2b86, 0x100e}, {0x2b88, 0x110f},
++	{0x2b8a, 0x100e}, {0x2b8c, 0x110f}, {0x2b8e, 0x100e}, {0x2b90, 0x110f},
++	{0x2b92, 0x100e}, {0x2b94, 0x110f}, {0x2b96, 0x100e}, {0x2b98, 0x4e0f},
++	{0x2b9a, 0x5031}, {0x2b9c, 0x000c}, {0x2b9e, 0x4134}, {0x2ba0, 0x4135},
++	{0x2ba2, 0x4136}, {0x2ba4, 0x4137}, {0x2ba6, 0x4138}, {0x2ba8, 0x4139},
++	{0x2baa, 0x413a}, {0x2bac, 0x413b}, {0x2bae, 0x4130}, {0x2bb0, 0xb0f2},
++	{0x2bb2, 0x0010}, {0x2bb4, 0x00d0}, {0x2bb6, 0x2411}, {0x2bb8, 0xb0f2},
++	{0x2bba, 0x0020}, {0x2bbc, 0x00d0}, {0x2bbe, 0x241a}, {0x2bc0, 0x93c2},
++	{0x2bc2, 0x82b8}, {0x2bc4, 0x2414}, {0x2bc6, 0x403f}, {0x2bc8, 0x0164},
++	{0x2bca, 0x8f82}, {0x2bcc, 0x806a}, {0x2bce, 0x8f82}, {0x2bd0, 0x806e},
++	{0x2bd2, 0x8f82}, {0x2bd4, 0x8072}, {0x2bd6, 0x8f82}, {0x2bd8, 0x8076},
++	{0x2bda, 0x93c2}, {0x2bdc, 0x82ba}, {0x2bde, 0x2406}, {0x2be0, 0x50b2},
++	{0x2be2, 0x0006}, {0x2be4, 0x8070}, {0x2be6, 0x50b2}, {0x2be8, 0x0006},
++	{0x2bea, 0x8074}, {0x2bec, 0x4130}, {0x2bee, 0x403f}, {0x2bf0, 0x011d},
++	{0x2bf2, 0x3feb}, {0x2bf4, 0x93c2}, {0x2bf6, 0x82b8}, {0x2bf8, 0x2403},
++	{0x2bfa, 0x403f}, {0x2bfc, 0x00ed}, {0x2bfe, 0x3fe5}, {0x2c00, 0x403f},
++	{0x2c02, 0x00be}, {0x2c04, 0x3fe2}, {0x2c06, 0x120b}, {0x2c08, 0x40b2},
++	{0x2c0a, 0xfe3f}, {0x2c0c, 0x8078}, {0x2c0e, 0x40b2}, {0x2c10, 0xf20f},
++	{0x2c12, 0x807a}, {0x2c14, 0x40b2}, {0x2c16, 0xfc3f}, {0x2c18, 0x807c},
++	{0x2c1a, 0x40b2}, {0x2c1c, 0xf60f}, {0x2c1e, 0x807e}, {0x2c20, 0x40b2},
++	{0x2c22, 0xfe5f}, {0x2c24, 0x8080}, {0x2c26, 0x40b2}, {0x2c28, 0xf20f},
++	{0x2c2a, 0x8082}, {0x2c2c, 0x40b2}, {0x2c2e, 0xfc5f}, {0x2c30, 0x8084},
++	{0x2c32, 0x40b2}, {0x2c34, 0xfa0f}, {0x2c36, 0x8086}, {0x2c38, 0x40b2},
++	{0x2c3a, 0xfe9f}, {0x2c3c, 0x8088}, {0x2c3e, 0x40b2}, {0x2c40, 0xf20f},
++	{0x2c42, 0x808a}, {0x2c44, 0x40b2}, {0x2c46, 0xfc9f}, {0x2c48, 0x808c},
++	{0x2c4a, 0x40b2}, {0x2c4c, 0xf60f}, {0x2c4e, 0x808e}, {0x2c50, 0x40b2},
++	{0x2c52, 0xff1f}, {0x2c54, 0x8090}, {0x2c56, 0x40b2}, {0x2c58, 0xf3ff},
++	{0x2c5a, 0x8092}, {0x2c5c, 0x40b2}, {0x2c5e, 0xfd1f}, {0x2c60, 0x8094},
++	{0x2c62, 0x40b2}, {0x2c64, 0xfbff}, {0x2c66, 0x8096}, {0x2c68, 0x422b},
++	{0x2c6a, 0x93c2}, {0x2c6c, 0x82ba}, {0x2c6e, 0x2424}, {0x2c70, 0x423b},
++	{0x2c72, 0x93c2}, {0x2c74, 0x82bd}, {0x2c76, 0x240c}, {0x2c78, 0x40b2},
++	{0x2c7a, 0xf3ff}, {0x2c7c, 0x8082}, {0x2c7e, 0x40b2}, {0x2c80, 0xfbff},
++	{0x2c82, 0x8086}, {0x2c84, 0x40b2}, {0x2c86, 0xf20f}, {0x2c88, 0x8092},
++	{0x2c8a, 0x40b2}, {0x2c8c, 0xfa0f}, {0x2c8e, 0x8096}, {0x2c90, 0x93c2},
++	{0x2c92, 0x82bd}, {0x2c94, 0x240c}, {0x2c96, 0x4b0e}, {0x2c98, 0x4b0f},
++	{0x2c9a, 0x12b0}, {0x2c9c, 0xe60a}, {0x2c9e, 0x93c2}, {0x2ca0, 0x82bd},
++	{0x2ca2, 0x242f}, {0x2ca4, 0x430e}, {0x2ca6, 0x4b0f}, {0x2ca8, 0x12b0},
++	{0x2caa, 0xe60a}, {0x2cac, 0x3c2a}, {0x2cae, 0x430e}, {0x2cb0, 0x4b0f},
++	{0x2cb2, 0x12b0}, {0x2cb4, 0xe60a}, {0x2cb6, 0x3fef}, {0x2cb8, 0x93c2},
++	{0x2cba, 0x82b8}, {0x2cbc, 0x27e9}, {0x2cbe, 0x40b2}, {0x2cc0, 0xf60f},
++	{0x2cc2, 0x807a}, {0x2cc4, 0x40b2}, {0x2cc6, 0xfe5f}, {0x2cc8, 0x807c},
++	{0x2cca, 0x40b2}, {0x2ccc, 0xfa0f}, {0x2cce, 0x807e}, {0x2cd0, 0x93c2},
++	{0x2cd2, 0x82bd}, {0x2cd4, 0x2403}, {0x2cd6, 0x40b2}, {0x2cd8, 0xfbff},
++	{0x2cda, 0x807e}, {0x2cdc, 0x40b2}, {0x2cde, 0xfe9f}, {0x2ce0, 0x8080},
++	{0x2ce2, 0x40b2}, {0x2ce4, 0xf60f}, {0x2ce6, 0x8082}, {0x2ce8, 0x40b2},
++	{0x2cea, 0xff1f}, {0x2cec, 0x8084}, {0x2cee, 0x40b2}, {0x2cf0, 0xfbff},
++	{0x2cf2, 0x8086}, {0x2cf4, 0x93c2}, {0x2cf6, 0x82bd}, {0x2cf8, 0x27cb},
++	{0x2cfa, 0x40b2}, {0x2cfc, 0xfa0f}, {0x2cfe, 0x8086}, {0x2d00, 0x3fc7},
++	{0x2d02, 0x413b}, {0x2d04, 0x4130}, {0x2d06, 0x4382}, {0x2d08, 0x7602},
++	{0x2d0a, 0x4f82}, {0x2d0c, 0x7600}, {0x2d0e, 0x0270}, {0x2d10, 0x0000},
++	{0x2d12, 0x0c19}, {0x2d14, 0x0270}, {0x2d16, 0x0001}, {0x2d18, 0x403e},
++	{0x2d1a, 0x7606}, {0x2d1c, 0x4e2f}, {0x2d1e, 0x4fc2}, {0x2d20, 0x0788},
++	{0x2d22, 0x4e2f}, {0x2d24, 0x4130}, {0x2d26, 0x120b}, {0x2d28, 0x120a},
++	{0x2d2a, 0x1209}, {0x2d2c, 0x1208}, {0x2d2e, 0x1207}, {0x2d30, 0x1206},
++	{0x2d32, 0x1205}, {0x2d34, 0x1204}, {0x2d36, 0x8221}, {0x2d38, 0x4344},
++	{0x2d3a, 0x4305}, {0x2d3c, 0xb392}, {0x2d3e, 0x021c}, {0x2d40, 0x2433},
++	{0x2d42, 0x4307}, {0x2d44, 0x5037}, {0x2d46, 0x0030}, {0x2d48, 0x470f},
++	{0x2d4a, 0x12b0}, {0x2d4c, 0xe84c}, {0x2d4e, 0x4f09}, {0x2d50, 0x5317},
++	{0x2d52, 0x470f}, {0x2d54, 0x12b0}, {0x2d56, 0xe84c}, {0x2d58, 0x4f08},
++	{0x2d5a, 0x5317}, {0x2d5c, 0x470f}, {0x2d5e, 0x12b0}, {0x2d60, 0xe84c},
++	{0x2d62, 0x4f0e}, {0x2d64, 0x450d}, {0x2d66, 0x5d0d}, {0x2d68, 0x5e0e},
++	{0x2d6a, 0x5e0e}, {0x2d6c, 0x5e0e}, {0x2d6e, 0x5e0e}, {0x2d70, 0x480f},
++	{0x2d72, 0xc312}, {0x2d74, 0x100f}, {0x2d76, 0x110f}, {0x2d78, 0x110f},
++	{0x2d7a, 0x110f}, {0x2d7c, 0x5f0e}, {0x2d7e, 0xf03e}, {0x2d80, 0x0fff},
++	{0x2d82, 0x4e8d}, {0x2d84, 0x8098}, {0x2d86, 0x5315}, {0x2d88, 0x450e},
++	{0x2d8a, 0x5e0e}, {0x2d8c, 0x480f}, {0x2d8e, 0xf37f}, {0x2d90, 0x108f},
++	{0x2d92, 0x590f}, {0x2d94, 0xf03f}, {0x2d96, 0x0fff}, {0x2d98, 0x4f8e},
++	{0x2d9a, 0x8098}, {0x2d9c, 0x5315}, {0x2d9e, 0x5037}, {0x2da0, 0xffd2},
++	{0x2da2, 0x9037}, {0x2da4, 0x0180}, {0x2da6, 0x2bce}, {0x2da8, 0x421f},
++	{0x2daa, 0x021e}, {0x2dac, 0x12b0}, {0x2dae, 0xfd06}, {0x2db0, 0x935f},
++	{0x2db2, 0x24a5}, {0x2db4, 0x907f}, {0x2db6, 0x0013}, {0x2db8, 0x249d},
++	{0x2dba, 0x907f}, {0x2dbc, 0x0037}, {0x2dbe, 0x2495}, {0x2dc0, 0x4216},
++	{0x2dc2, 0x021e}, {0x2dc4, 0x5316}, {0x2dc6, 0xd0b2}, {0x2dc8, 0x0020},
++	{0x2dca, 0x021c}, {0x2dcc, 0xb3a2}, {0x2dce, 0x021c}, {0x2dd0, 0x242f},
++	{0x2dd2, 0x4305}, {0x2dd4, 0x4307}, {0x2dd6, 0x460b}, {0x2dd8, 0x570b},
++	{0x2dda, 0x4b0f}, {0x2ddc, 0x12b0}, {0x2dde, 0xfd06}, {0x2de0, 0x4f09},
++	{0x2de2, 0x5f44}, {0x2de4, 0x531b}, {0x2de6, 0x4b0f}, {0x2de8, 0x12b0},
++	{0x2dea, 0xfd06}, {0x2dec, 0x4f08}, {0x2dee, 0x5f44}, {0x2df0, 0x4f0a},
++	{0x2df2, 0xf03a}, {0x2df4, 0x000f}, {0x2df6, 0x108a}, {0x2df8, 0x590a},
++	{0x2dfa, 0x531b}, {0x2dfc, 0x4b0f}, {0x2dfe, 0x12b0}, {0x2e00, 0xfd06},
++	{0x2e02, 0x5f44}, {0x2e04, 0x4f0e}, {0x2e06, 0x5e0e}, {0x2e08, 0x5e0e},
++	{0x2e0a, 0x5e0e}, {0x2e0c, 0x5e0e}, {0x2e0e, 0x480f}, {0x2e10, 0xc312},
++	{0x2e12, 0x100f}, {0x2e14, 0x110f}, {0x2e16, 0x110f}, {0x2e18, 0x110f},
++	{0x2e1a, 0x4a85}, {0x2e1c, 0x5000}, {0x2e1e, 0x5f0e}, {0x2e20, 0x4e85},
++	{0x2e22, 0x6000}, {0x2e24, 0x5325}, {0x2e26, 0x5037}, {0x2e28, 0x0003},
++	{0x2e2a, 0x9037}, {0x2e2c, 0x035a}, {0x2e2e, 0x2bd3}, {0x2e30, 0xb2a2},
++	{0x2e32, 0x021c}, {0x2e34, 0x240e}, {0x2e36, 0x4307}, {0x2e38, 0x460b},
++	{0x2e3a, 0x503b}, {0x2e3c, 0x035a}, {0x2e3e, 0x4b0f}, {0x2e40, 0x12b0},
++	{0x2e42, 0xfd06}, {0x2e44, 0x5f44}, {0x2e46, 0x4fc7}, {0x2e48, 0x0500},
++	{0x2e4a, 0x531b}, {0x2e4c, 0x5317}, {0x2e4e, 0x9237}, {0x2e50, 0x2bf6},
++	{0x2e52, 0x430a}, {0x2e54, 0x444b}, {0x2e56, 0x5036}, {0x2e58, 0x0362},
++	{0x2e5a, 0x460f}, {0x2e5c, 0x12b0}, {0x2e5e, 0xfd06}, {0x2e60, 0x9f0b},
++	{0x2e62, 0x2401}, {0x2e64, 0x431a}, {0x2e66, 0x430e}, {0x2e68, 0xb0b2},
++	{0x2e6a, 0x0007}, {0x2e6c, 0x021c}, {0x2e6e, 0x2401}, {0x2e70, 0x431e},
++	{0x2e72, 0x4a0f}, {0x2e74, 0xfe0f}, {0x2e76, 0x2403}, {0x2e78, 0xd0b2},
++	{0x2e7a, 0x0010}, {0x2e7c, 0x021c}, {0x2e7e, 0xf0b2}, {0x2e80, 0xfff8},
++	{0x2e82, 0x021c}, {0x2e84, 0x403f}, {0x2e86, 0x002e}, {0x2e88, 0x12b0},
++	{0x2e8a, 0xfd06}, {0x2e8c, 0x4f09}, {0x2e8e, 0x403f}, {0x2e90, 0x002f},
++	{0x2e92, 0x12b0}, {0x2e94, 0xfd06}, {0x2e96, 0xf37f}, {0x2e98, 0x108f},
++	{0x2e9a, 0xdf09}, {0x2e9c, 0x9309}, {0x2e9e, 0x2433}, {0x2ea0, 0x4307},
++	{0x2ea2, 0x470b}, {0x2ea4, 0x510b}, {0x2ea6, 0x490f}, {0x2ea8, 0x5319},
++	{0x2eaa, 0x12b0}, {0x2eac, 0xfd06}, {0x2eae, 0x4fcb}, {0x2eb0, 0x0000},
++	{0x2eb2, 0x5317}, {0x2eb4, 0x9227}, {0x2eb6, 0x2bf5}, {0x2eb8, 0x4158},
++	{0x2eba, 0x0003}, {0x2ebc, 0x1088}, {0x2ebe, 0x415f}, {0x2ec0, 0x0002},
++	{0x2ec2, 0xdf08}, {0x2ec4, 0x415d}, {0x2ec6, 0x0001}, {0x2ec8, 0x4d4a},
++	{0x2eca, 0x108a}, {0x2ecc, 0x416e}, {0x2ece, 0x4e4f}, {0x2ed0, 0xdf0a},
++	{0x2ed2, 0x9308}, {0x2ed4, 0x2002}, {0x2ed6, 0x930a}, {0x2ed8, 0x2416},
++	{0x2eda, 0x934d}, {0x2edc, 0x2403}, {0x2ede, 0x4a88}, {0x2ee0, 0x0000},
++	{0x2ee2, 0x3fde}, {0x2ee4, 0x4ec8}, {0x2ee6, 0x0000}, {0x2ee8, 0x3fdb},
++	{0x2eea, 0x4216}, {0x2eec, 0x021e}, {0x2eee, 0x5036}, {0x2ef0, 0x06c7},
++	{0x2ef2, 0x3f6c}, {0x2ef4, 0x4216}, {0x2ef6, 0x021e}, {0x2ef8, 0x5036},
++	{0x2efa, 0x0364}, {0x2efc, 0x3f67}, {0x2efe, 0x4216}, {0x2f00, 0x021e},
++	{0x2f02, 0x5316}, {0x2f04, 0x3f63}, {0x2f06, 0x5221}, {0x2f08, 0x4134},
++	{0x2f0a, 0x4135}, {0x2f0c, 0x4136}, {0x2f0e, 0x4137}, {0x2f10, 0x4138},
++	{0x2f12, 0x4139}, {0x2f14, 0x413a}, {0x2f16, 0x413b}, {0x2f18, 0x4130},
++	{0x2f1a, 0xdf02}, {0x2f1c, 0x3ffe}, {0x2f1e, 0x4c82}, {0x2f20, 0x0130},
++	{0x2f22, 0x4a82}, {0x2f24, 0x0138}, {0x2f26, 0x4c82}, {0x2f28, 0x0134},
++	{0x2f2a, 0x421e}, {0x2f2c, 0x013a}, {0x2f2e, 0x4292}, {0x2f30, 0x013c},
++	{0x2f32, 0x013a}, {0x2f34, 0x4b82}, {0x2f36, 0x0138}, {0x2f38, 0x4d82},
++	{0x2f3a, 0x0134}, {0x2f3c, 0x4a82}, {0x2f3e, 0x0138}, {0x2f40, 0x421f},
++	{0x2f42, 0x013a}, {0x2f44, 0x4130}, {0x2f46, 0xee0e}, {0x2f48, 0x403b},
++	{0x2f4a, 0x0011}, {0x2f4c, 0x3c05}, {0x2f4e, 0x100d}, {0x2f50, 0x6e0e},
++	{0x2f52, 0x9a0e}, {0x2f54, 0x2801}, {0x2f56, 0x8a0e}, {0x2f58, 0x6c0c},
++	{0x2f5a, 0x6d0d}, {0x2f5c, 0x831b}, {0x2f5e, 0x23f7}, {0x2f60, 0x4130},
++	{0x2f62, 0xef0f}, {0x2f64, 0xee0e}, {0x2f66, 0x4039}, {0x2f68, 0x0021},
++	{0x2f6a, 0x3c0a}, {0x2f6c, 0x1008}, {0x2f6e, 0x6e0e}, {0x2f70, 0x6f0f},
++	{0x2f72, 0x9b0f}, {0x2f74, 0x2805}, {0x2f76, 0x2002}, {0x2f78, 0x9a0e},
++	{0x2f7a, 0x2802}, {0x2f7c, 0x8a0e}, {0x2f7e, 0x7b0f}, {0x2f80, 0x6c0c},
++	{0x2f82, 0x6d0d}, {0x2f84, 0x6808}, {0x2f86, 0x8319}, {0x2f88, 0x23f1},
++	{0x2f8a, 0x4130}, {0x2fa6, 0x4031}, {0x2fa8, 0x83d6}, {0x2faa, 0x40b2},
++	{0x2fac, 0x0258}, {0x2fae, 0x7322}, {0x2fb0, 0x12b0}, {0x2fb2, 0xf0fe},
++	{0x2ffe, 0xffa6}, {0x3000, 0x0c07}, {0x3002, 0x0d87}, {0x3004, 0xfff4},
++	{0x3006, 0x0007}, {0x3008, 0x0c07}, {0x300a, 0x0f87}, {0x300c, 0xfff4},
++	{0x300e, 0x0007}, {0x4000, 0x1040}, {0x4002, 0xf048}, {0x4004, 0x4807},
++	{0x4006, 0x0040}, {0x4008, 0x1040}, {0x400a, 0xf048}, {0x400c, 0x4807},
++	{0x400e, 0x0040}, {0x0c00, 0x03b1}, {0x0c02, 0x0011}, {0x0c04, 0x0000},
++	{0x0c06, 0x0160}, {0x0c08, 0x00c8}, {0x0c0a, 0x00c8}, {0x0c0c, 0x00c8},
++	{0x0c0e, 0x00c8}, {0x0c10, 0x0108}, {0x0c12, 0x0108}, {0x0c14, 0x0108},
++	{0x0c16, 0x0108}, {0x0c18, 0x2020}, {0x0c6a, 0x0000}, {0x0c6c, 0x0002},
++	{0x0220, 0x0280}, {0x0222, 0x02a0}, {0x0224, 0x02a0}, {0x0226, 0x0260},
++	{0x0000, 0x0100}, {0x0046, 0x0000}, {0x003a, 0x0000}, {0x0050, 0x0500},
++	{0x0036, 0x0070}, {0x0038, 0x7000}, {0x004e, 0x7070}, {0x0722, 0x0301},
++	{0x0720, 0x0001}, {0x0f08, 0x3f08}, {0x075a, 0x0000}, {0x0804, 0x0004},
++	{0x021c, 0x0003}, {0x021e, 0x0235}, {0x004c, 0x0100}, {0x0a1a, 0x0c00},
++	{0x041a, 0x0100}, {0x051a, 0x0100}, {0x0518, 0x0200}, {0x0a00, 0x0000},
++};
++
++static const struct sensor_reg hi843_preview[] = {
++	{0x0a00, 0x0000}, {0x0b00, 0x001a}, {0x0b02, 0x9887}, {0x0b04, 0xc540},
++	{0x0b06, 0xb540}, {0x0b08, 0xc085}, {0x0b0a, 0xda54}, {0x0b0c, 0x0420},
++	{0x0b0e, 0xc208}, {0x0b10, 0xed28}, {0x0b12, 0x0000}, {0x0b14, 0x1000},
++	{0x0b16, 0x2d0b}, {0x0b18, 0xc049}, {0x0b1a, 0x0000}, {0x0b1e, 0x0081},
++	{0x0b20, 0x0800}, {0x0b22, 0xcc80}, {0x0b24, 0x0000}, {0x0b26, 0x0001},
++	{0x0b28, 0x0807}, {0x000c, 0x0122}, {0x0012, 0x000a}, {0x0018, 0x0cd5},
++	{0x001e, 0x1111}, {0x000a, 0x17c0}, {0x0034, 0x0700}, {0x0022, 0x0008},
++	{0x0028, 0x0017}, {0x0024, 0x0030}, {0x002a, 0x003f}, {0x0026, 0x0048},
++	{0x002c, 0x09d7}, {0x005c, 0x0808}, {0x002e, 0x3311}, {0x0030, 0x3311},
++	{0x0032, 0x3311}, {0x0006, 0x0624}, {0x0a22, 0x0100}, {0x0a12, 0x0660},
++	{0x0a14, 0x04c8}, {0x003c, 0x0006}, {0x003e, 0x0000}, {0x0004, 0x0624},
++	{0x0057, 0x0000}, {0x0002, 0x0000}, {0x0a02, 0x0100}, {0x0a04, 0x017a},
++	{0x0036, 0x0050}, {0x0038, 0x5000}, {0x004e, 0x5050}, {0x075a, 0x1500},
++	{0x0900, 0x0300}, {0x0902, 0xc319}, {0x0914, 0xc106}, {0x0916, 0x020c},
++	{0x0918, 0x0203}, {0x091a, 0x0707}, {0x091c, 0x0b04}, {0x091e, 0x0a00},
++	{0x090c, 0x0acd}, {0x090e, 0x0183}, {0x0a00, 0x0100},
++};
++
++static const struct sensor_reg hi843_capture[] = {
++	{0x0a00, 0x0000}, {0x0b00, 0x001a}, {0x0b02, 0x9887}, {0x0b04, 0xc540},
++	{0x0b06, 0xb540}, {0x0b08, 0xc085}, {0x0b0a, 0xd254}, {0x0b0c, 0x0420},
++	{0x0b0e, 0xc200}, {0x0b10, 0xed28}, {0x0b12, 0x0000}, {0x0b14, 0x0000},
++	{0x0b16, 0x2d0b}, {0x0b18, 0xc009}, {0x0b1a, 0x0000}, {0x0b1e, 0x0081},
++	{0x0b20, 0x0800}, {0x0b22, 0xcc80}, {0x0b24, 0x0000}, {0x0b26, 0x0001},
++	{0x0b28, 0x0807}, {0x000c, 0x0022}, {0x0012, 0x000c}, {0x0018, 0x0cd3},
++	{0x001e, 0x1111}, {0x0008, 0x0ed8}, {0x0034, 0x0700}, {0x0022, 0x0008},
++	{0x0028, 0x0017}, {0x0024, 0x0036}, {0x002a, 0x0045}, {0x0026, 0x0048},
++	{0x002c, 0x09d7}, {0x005c, 0x0202}, {0x002e, 0x1111}, {0x0030, 0x1111},
++	{0x0032, 0x1111}, {0x0006, 0x09dc}, {0x0a22, 0x0000}, {0x0a12, 0x0cc0},
++	{0x0a14, 0x0990}, {0x003c, 0x0006}, {0x003e, 0x0000}, {0x0004, 0x09dc},
++	{0x0057, 0x0000}, {0x0002, 0x0000}, {0x0a02, 0x0100}, {0x0a04, 0x015a},
++	{0x0036, 0x0070}, {0x0038, 0x7000}, {0x004e, 0x7070}, {0x075a, 0x0000},
++	{0x0900, 0x0300}, {0x0902, 0xc319}, {0x0914, 0xc10b}, {0x0916, 0x051a},
++	{0x0918, 0x0306}, {0x091a, 0x0a0a}, {0x091c, 0x0e07}, {0x091e, 0x0a00},
++	{0x090c, 0x0d6e}, {0x090e, 0x0069}, {0x0a00, 0x0100},
++};
++
++static const struct sensor_reg hi843_hs_video[] = {
++	{0x0a00, 0x0000}, {0x0b00, 0x001a}, {0x0b02, 0x9887}, {0x0b04, 0xc540},
++	{0x0b06, 0xb540}, {0x0b08, 0xc085}, {0x0b0a, 0xd254}, {0x0b0c, 0x0420},
++	{0x0b0e, 0xc200}, {0x0b10, 0xed28}, {0x0b12, 0x0000}, {0x0b14, 0x0000},
++	{0x0b16, 0x2d0b}, {0x0b18, 0xc089}, {0x0b1a, 0x0000}, {0x0b1e, 0x0081},
++	{0x0b20, 0x0800}, {0x0b22, 0xcc80}, {0x0b24, 0x0000}, {0x0b26, 0x0001},
++	{0x0b28, 0x0807}, {0x000c, 0x0022}, {0x0012, 0x0168}, {0x0018, 0x0b77},
++	{0x001e, 0x1111}, {0x0008, 0x0ed8}, {0x0034, 0x0700}, {0x0022, 0x0008},
++	{0x0028, 0x0017}, {0x0024, 0x0138}, {0x002a, 0x0147}, {0x0026, 0x0150},
++	{0x002c, 0x08cf}, {0x005c, 0x0208}, {0x002e, 0x1111}, {0x0030, 0x1111},
++	{0x0032, 0x7711}, {0x0006, 0x0271}, {0x0a22, 0x0200}, {0x0a12, 0x0280},
++	{0x0a14, 0x01e0}, {0x003c, 0x0006}, {0x003e, 0x0000}, {0x0004, 0x0271},
++	{0x0057, 0x0000}, {0x0002, 0x0000}, {0x0a02, 0x0100}, {0x0a04, 0x017a},
++	{0x0036, 0x0070}, {0x0038, 0x7000}, {0x004e, 0x7070}, {0x075a, 0x0000},
++	{0x0900, 0x0300}, {0x0902, 0xc319}, {0x0914, 0xc104}, {0x0916, 0x0107},
++	{0x0918, 0x0202}, {0x091a, 0x0305}, {0x091c, 0x0902}, {0x091e, 0x0a00},
++	{0x090c, 0x033a}, {0x090e, 0x0033}, {0x0a00, 0x0100},
++};
++
++static const struct sensor_reg hi843_slim_video[] = {
++	{0x0a00, 0x0000}, {0x0b00, 0x001a}, {0x0b02, 0x9887}, {0x0b04, 0xc540},
++	{0x0b06, 0xb540}, {0x0b08, 0xc085}, {0x0b0a, 0xd254}, {0x0b0c, 0x0420},
++	{0x0b0e, 0xc200}, {0x0b10, 0xed28}, {0x0b12, 0x0000}, {0x0b14, 0x0000},
++	{0x0b16, 0x2d0b}, {0x0b18, 0xc049}, {0x0b1a, 0x0000}, {0x0b1e, 0x0081},
++	{0x0b20, 0x0800}, {0x0b22, 0xcc80}, {0x0b24, 0x0000}, {0x0b26, 0x0001},
++	{0x0b28, 0x0807}, {0x000c, 0x0022}, {0x0012, 0x0162}, {0x0018, 0x0b7f},
++	{0x001e, 0x1111}, {0x0008, 0x0ed8}, {0x0034, 0x0700}, {0x0022, 0x0008},
++	{0x0028, 0x0017}, {0x0024, 0x022c}, {0x002a, 0x023b}, {0x0026, 0x0240},
++	{0x002c, 0x07df}, {0x005c, 0x0204}, {0x002e, 0x1111}, {0x0030, 0x1111},
++	{0x0032, 0x3311}, {0x0006, 0x0344}, {0x0a22, 0x0100}, {0x0a12, 0x0500},
++	{0x0a14, 0x02d0}, {0x003c, 0x0006}, {0x003e, 0x0000}, {0x0004, 0x0344},
++	{0x0057, 0x0000}, {0x0002, 0x0000}, {0x0a02, 0x0100}, {0x0a04, 0x0178},
++	{0x0036, 0x0070}, {0x0038, 0x7000}, {0x004e, 0x7070}, {0x075a, 0x0000},
++	{0x0900, 0x0300}, {0x0902, 0xc319}, {0x0914, 0xc106}, {0x0916, 0x020c},
++	{0x0918, 0x0203}, {0x091a, 0x0707}, {0x091c, 0x0b04}, {0x091e, 0x0a00},
++	{0x090c, 0x069f}, {0x090e, 0x008c}, {0x0a00, 0x0100},
++};
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/kd_sensorlist.h b/drivers/misc/mediatek/imgsensor/src/mt6735m/kd_sensorlist.h
+index d4fd7bfe..a83987a9 100644
+--- a/drivers/misc/mediatek/imgsensor/src/mt6735m/kd_sensorlist.h
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/kd_sensorlist.h
+@@ -17,6 +17,9 @@
+ UINT32 IMX219_MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);
+ /*HI*/
+ UINT32 HI843B_MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);
++UINT32 HI843S_MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);
++/*SP*/
++UINT32 SP2509MIPISensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);
+ /*GC*/
+ UINT32 GC2365_MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);
+ //! Add Sensor Init function here
+@@ -27,6 +30,19 @@ UINT32 GC2365_MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);
+ //! 2. This file should be the same as mediatek\custom\common\hal\imgsensor\src\sensorlist.cpp
+ ACDK_KD_SENSOR_INIT_FUNCTION_STRUCT kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR+1] =
+ {
++/*
++ * ECHO Moon: the camera service of the stock Android selects drivers by their
++ * position, so this must be the list of the stock kernel.  Sensors without a
++ * driver here were never seen in this phone.
++ */
++#if defined(HI843S_MIPI_RAW)
++    {S5K5E8YX_SENSOR_ID, SENSOR_DRVNAME_S5K5E8YX_MIPI_RAW, NULL},
++    {OV8858_SENSOR_ID, SENSOR_DRVNAME_OV8858_MIPI_RAW, NULL},
++    {HI843B_SENSOR_ID, SENSOR_DRVNAME_HI843B_MIPI_RAW, HI843B_MIPI_RAW_SensorInit},
++    {HI843S_SENSOR_ID, SENSOR_DRVNAME_HI843S_MIPI_RAW, HI843S_MIPI_RAW_SensorInit},
++    {SP2509_SENSOR_ID, SENSOR_DRVNAME_SP2509_MIPI_RAW, SP2509MIPISensorInit},
++    {S5K4H8_SENSOR_ID, SENSOR_DRVNAME_S5K4H8_MIPI_RAW, NULL},
++#endif
+ /*IMX*/
+ #if defined(IMX219_MIPI_RAW)
+     {IMX219_SENSOR_ID, SENSOR_DRVNAME_IMX219_MIPI_RAW, IMX219_MIPI_RAW_SensorInit},
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/sensor_common.h b/drivers/misc/mediatek/imgsensor/src/mt6735m/sensor_common.h
+new file mode 100644
+index 00000000..e3704483
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/sensor_common.h
+@@ -0,0 +1,326 @@
++/*
++ * Common part of the raw camera sensor drivers of the ECHO Moon.
++ *
++ * The MediaTek camera framework calls six functions of a sensor driver.  All
++ * calls come through ioctls that hold one mutex, so nothing is locked here.
++ *
++ * A driver includes this file, describes its sensor in "sensor" and provides
++ * the functions declared under "supplied by the driver".
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ */
++#ifndef _SENSOR_COMMON_H
++#define _SENSOR_COMMON_H
++
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/kernel.h>
++#include <linux/string.h>
++#include <linux/types.h>
++#include <linux/uaccess.h>
++
++#include "kd_camera_typedef.h"
++#include "kd_imgsensor.h"
++#include "kd_imgsensor_define.h"
++#include "kd_imgsensor_errcode.h"
++
++extern int iReadRegI2C(u8 *send, u16 send_len, u8 *recv, u16 recv_len, u16 i2c_id);
++extern int iWriteRegI2C(u8 *send, u16 send_len, u16 i2c_id);
++extern int iBurstWriteReg(u8 *data, u32 len, u16 i2c_id);
++extern void kdSetI2CSpeed(u32 khz);
++
++enum { MODE_PREVIEW, MODE_CAPTURE, MODE_VIDEO, MODE_HS_VIDEO, MODE_SLIM_VIDEO, MODE_COUNT };
++
++struct sensor_reg {
++	u16 addr;
++	u16 val;
++};
++
++struct sensor_mode {
++	u32 pclk;
++	u16 line_length;
++	u16 frame_length;
++	u16 width;
++	u16 height;
++	u16 max_fps;			/* in 1/10 frames per second */
++	SENSOR_WINSIZE_INFO_STRUCT crop;
++};
++
++struct sensor_desc {
++	u16 id;
++	u32 test_pattern_checksum;
++	struct sensor_mode mode[MODE_COUNT];
++	u8 ae_gain_delay;		/* frames until a new gain is effective */
++	u8 delay_frames[MODE_COUNT];	/* frames to skip after a mode change */
++	u8 driving_current;
++	u8 settle_mode;
++	u8 data_format;
++	u8 lanes;
++	u8 i2c_id;			/* 8-bit write address */
++	u16 max_frame_length;
++	bool write_mode_fps;		/* set_mode_fps() takes effect at once */
++};
++
++static const struct sensor_desc sensor;
++
++static struct {
++	u32 pclk;
++	u32 line_length;
++	u32 frame_length;
++	u32 min_frame_length;
++	u16 dummy_line;
++	bool autoflicker;
++} state;
++
++/* supplied by the driver */
++static u16 read_id(void);
++static void init_sensor(void);
++static void set_mode(int mode);
++static void set_dummy(void);		/* write the frame length to the sensor */
++static void set_shutter(u16 lines);
++static void set_gain(u16 gain);		/* 64 = 1x */
++static void set_test_pattern(bool on);
++static void set_video_fps(u16 fps);
++static void set_register(u32 addr, u32 val);
++static u32 get_register(u32 addr);
++
++static int scenario_to_mode(u32 scenario)
++{
++	switch (scenario) {
++	case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
++		return MODE_CAPTURE;
++	case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
++		return MODE_VIDEO;
++	case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
++		return MODE_HS_VIDEO;
++	case MSDK_SCENARIO_ID_SLIM_VIDEO:
++		return MODE_SLIM_VIDEO;
++	default:
++		return MODE_PREVIEW;
++	}
++}
++
++static void use_mode_timing(int mode)
++{
++	const struct sensor_mode *m = &sensor.mode[mode];
++
++	state.pclk = m->pclk;
++	state.line_length = m->line_length;
++	state.frame_length = m->frame_length;
++	state.min_frame_length = m->frame_length;
++	state.autoflicker = false;
++}
++
++/* fps in 1/10 frames per second */
++static u32 frame_length_for(u32 pclk, u32 line_length, u32 fps)
++{
++	return fps ? pclk / fps * 10 / line_length : 0;
++}
++
++static void set_max_fps(u16 fps, bool keep)
++{
++	u32 len = frame_length_for(state.pclk, state.line_length, fps);
++
++	len = max(len, state.min_frame_length);
++	state.frame_length = min_t(u32, len, sensor.max_frame_length);
++	state.dummy_line = state.frame_length - state.min_frame_length;
++	if (keep)
++		state.min_frame_length = state.frame_length;
++	set_dummy();
++}
++
++static void set_mode_fps(int mode, u32 fps)
++{
++	const struct sensor_mode *m = &sensor.mode[mode];
++	u32 len = frame_length_for(m->pclk, m->line_length, fps);
++
++	state.dummy_line = len > m->frame_length ? len - m->frame_length : 0;
++	state.frame_length = m->frame_length + state.dummy_line;
++	state.min_frame_length = state.frame_length;
++	if (sensor.write_mode_fps)
++		set_dummy();
++}
++
++static UINT32 sensor_open(void)
++{
++	if (read_id() != sensor.id && read_id() != sensor.id)
++		return ERROR_SENSOR_CONNECT_FAIL;
++
++	init_sensor();
++	use_mode_timing(MODE_PREVIEW);
++	state.dummy_line = 0;
++	return ERROR_NONE;
++}
++
++static UINT32 sensor_close(void)
++{
++	return ERROR_NONE;
++}
++
++static UINT32 sensor_control(MSDK_SCENARIO_ID_ENUM scenario, MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *window,
++			     MSDK_SENSOR_CONFIG_STRUCT *config)
++{
++	int mode = scenario == MSDK_SCENARIO_ID_CAMERA_ZSD ? MODE_CAPTURE : scenario_to_mode(scenario);
++
++	use_mode_timing(mode);
++	if (mode == MODE_HS_VIDEO || mode == MODE_SLIM_VIDEO)
++		state.dummy_line = 0;
++	set_mode(mode);
++	if (mode == MODE_PREVIEW && scenario != MSDK_SCENARIO_ID_CAMERA_PREVIEW)
++		return ERROR_INVALID_SCENARIO_ID;
++	return ERROR_NONE;
++}
++
++static UINT32 sensor_get_resolution(MSDK_SENSOR_RESOLUTION_INFO_STRUCT *res)
++{
++	const struct sensor_mode *m = sensor.mode;
++
++	res->SensorFullWidth = m[MODE_CAPTURE].width;
++	res->SensorFullHeight = m[MODE_CAPTURE].height;
++	res->SensorPreviewWidth = m[MODE_PREVIEW].width;
++	res->SensorPreviewHeight = m[MODE_PREVIEW].height;
++	res->SensorVideoWidth = m[MODE_VIDEO].width;
++	res->SensorVideoHeight = m[MODE_VIDEO].height;
++	res->SensorHighSpeedVideoWidth = m[MODE_HS_VIDEO].width;
++	res->SensorHighSpeedVideoHeight = m[MODE_HS_VIDEO].height;
++	res->SensorSlimVideoWidth = m[MODE_SLIM_VIDEO].width;
++	res->SensorSlimVideoHeight = m[MODE_SLIM_VIDEO].height;
++	return ERROR_NONE;
++}
++
++static UINT32 sensor_get_info(MSDK_SCENARIO_ID_ENUM scenario, MSDK_SENSOR_INFO_STRUCT *info,
++			      MSDK_SENSOR_CONFIG_STRUCT *config)
++{
++	info->SensorClockPolarity = SENSOR_CLOCK_POLARITY_LOW;
++	info->SensorClockFallingPolarity = SENSOR_CLOCK_POLARITY_LOW;
++	info->SensorHsyncPolarity = SENSOR_CLOCK_POLARITY_LOW;
++	info->SensorVsyncPolarity = SENSOR_CLOCK_POLARITY_LOW;
++	info->SensorInterruptDelayLines = 4;
++	info->SensorResetActiveHigh = FALSE;
++	info->SensorResetDelayCount = 5;
++
++	info->SensroInterfaceType = SENSOR_INTERFACE_TYPE_MIPI;
++	info->MIPIsensorType = MIPI_OPHY_NCSI2;
++	info->SettleDelayMode = sensor.settle_mode;
++	info->SensorOutputDataFormat = sensor.data_format;
++
++	info->CaptureDelayFrame = sensor.delay_frames[MODE_CAPTURE];
++	info->PreviewDelayFrame = sensor.delay_frames[MODE_PREVIEW];
++	info->VideoDelayFrame = sensor.delay_frames[MODE_VIDEO];
++	info->HighSpeedVideoDelayFrame = sensor.delay_frames[MODE_HS_VIDEO];
++	info->SlimVideoDelayFrame = sensor.delay_frames[MODE_SLIM_VIDEO];
++
++	info->SensorMasterClockSwitch = 0;
++	info->SensorDrivingCurrent = sensor.driving_current;
++	info->AEShutDelayFrame = 0;
++	info->AESensorGainDelayFrame = sensor.ae_gain_delay;
++	info->AEISPGainDelayFrame = 2;
++	info->IHDR_Support = 0;
++	info->IHDR_LE_FirstLine = 0;
++	info->SensorModeNum = MODE_COUNT;
++
++	info->SensorMIPILaneNumber = sensor.lanes;
++	info->SensorClockFreq = 24;
++	info->SensorClockDividCount = 3;
++	info->SensorClockRisingCount = 0;
++	info->SensorClockFallingCount = 2;
++	info->SensorPixelClockCount = 3;
++	info->SensorDataLatchCount = 2;
++	info->MIPIDataLowPwr2HighSpeedTermDelayCount = 0;
++	info->MIPICLKLowPwr2HighSpeedTermDelayCount = 0;
++	info->SensorWidthSampling = 0;
++	info->SensorHightSampling = 0;
++	info->SensorPacketECCOrder = 1;
++
++	info->SensorGrabStartX = 0;
++	info->SensorGrabStartY = 0;
++	info->MIPIDataLowPwr2HighSpeedSettleDelayCount = 85;
++	return ERROR_NONE;
++}
++
++static UINT32 sensor_feature(MSDK_SENSOR_FEATURE_ENUM feature, UINT8 *para, UINT32 *para_len)
++{
++	unsigned long long *data = (unsigned long long *)para;
++	MSDK_SENSOR_REG_INFO_STRUCT *reg = (MSDK_SENSOR_REG_INFO_STRUCT *)para;
++	u32 *out = (u32 *)para;
++	u16 *half = (u16 *)para;
++
++	switch (feature) {
++	case SENSOR_FEATURE_GET_PERIOD:
++		half[0] = state.line_length;
++		half[1] = state.frame_length;
++		*para_len = 4;
++		break;
++	case SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ:
++		*out = state.pclk;
++		*para_len = 4;
++		break;
++	case SENSOR_FEATURE_SET_ESHUTTER:
++		set_shutter(*data);
++		break;
++	case SENSOR_FEATURE_SET_GAIN:
++		set_gain(*data);
++		break;
++	case SENSOR_FEATURE_SET_REGISTER:
++		set_register(reg->RegAddr, reg->RegData);
++		break;
++	case SENSOR_FEATURE_GET_REGISTER:
++		reg->RegData = get_register(reg->RegAddr);
++		break;
++	case SENSOR_FEATURE_GET_LENS_DRIVER_ID:
++		*out = LENS_DRIVER_ID_DO_NOT_CARE;
++		*para_len = 4;
++		break;
++	case SENSOR_FEATURE_SET_VIDEO_MODE:
++		if ((u16)*data)
++			set_video_fps(*data);
++		break;
++	case SENSOR_FEATURE_CHECK_SENSOR_ID:
++		*out = read_id();
++		if (*out != sensor.id)
++			*out = read_id();
++		if (*out != sensor.id)
++			*out = 0xffffffff;
++		break;
++	case SENSOR_FEATURE_SET_AUTO_FLICKER_MODE:
++		state.autoflicker = half[0];
++		break;
++	case SENSOR_FEATURE_SET_TEST_PATTERN:
++		set_test_pattern(*data);
++		break;
++	case SENSOR_FEATURE_SET_MAX_FRAME_RATE_BY_SCENARIO:
++		if ((u32)*data == MSDK_SCENARIO_ID_VIDEO_PREVIEW && !(u32)data[1])
++			break;
++		set_mode_fps(scenario_to_mode(*data), data[1]);
++		break;
++	case SENSOR_FEATURE_GET_DEFAULT_FRAME_RATE_BY_SCENARIO:
++		if (scenario_to_mode(*data) == MODE_PREVIEW && (u32)*data != MSDK_SCENARIO_ID_CAMERA_PREVIEW)
++			break;
++		*(u32 *)(uintptr_t)data[1] = sensor.mode[scenario_to_mode(*data)].max_fps;
++		break;
++	case SENSOR_FEATURE_GET_TEST_PATTERN_CHECKSUM_VALUE:
++		*out = sensor.test_pattern_checksum;
++		*para_len = 4;
++		break;
++	case SENSOR_FEATURE_GET_CROP_INFO:
++		memcpy((void *)(uintptr_t)data[1], &sensor.mode[scenario_to_mode(*out)].crop,
++		       sizeof(SENSOR_WINSIZE_INFO_STRUCT));
++		break;
++	default:
++		break;
++	}
++	return ERROR_NONE;
++}
++
++static SENSOR_FUNCTION_STRUCT sensor_functions = {
++	sensor_open,
++	sensor_get_info,
++	sensor_get_resolution,
++	sensor_feature,
++	sensor_control,
++	sensor_close,
++};
++
++#endif
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/Makefile b/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/Makefile
+new file mode 100644
+index 00000000..a487f878
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/Makefile
+@@ -0,0 +1 @@
++obj-y += sp2509_mipi_raw_Sensor.o
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/sp2509_mipi_raw_Sensor.c b/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/sp2509_mipi_raw_Sensor.c
+new file mode 100644
+index 00000000..eb59307e
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/sp2509_mipi_raw_Sensor.c
+@@ -0,0 +1,126 @@
++/*
++ * SuperPix SP2509 2 MP sensor, front camera of the ECHO Moon.
++ *
++ * The sensor runs in one mode only (1600x1200, 30 fps); settings are those of
++ * the stock kernel.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ */
++#include "../sensor_common.h"
++#include "sp2509_regs.h"
++
++#define ONE_MODE {36000000, 947, 1234, 1600, 1200, 300, \
++	{1600, 1200, 0, 0, 1600, 1200, 1600, 1200, 0, 0, 1600, 1200, 0, 0, 1600, 1200} }
++
++static const struct sensor_desc sensor = {
++	.id = 0x2509,
++	.test_pattern_checksum = 0xf7375923,
++	.mode = {ONE_MODE, ONE_MODE, ONE_MODE, ONE_MODE, ONE_MODE},
++	.ae_gain_delay = 0,
++	.delay_frames = {2, 2, 2, 2, 2},
++	.driving_current = ISP_DRIVING_4MA,
++	.settle_mode = MIPI_SETTLEDELAY_AUTO,
++	.data_format = SENSOR_OUTPUT_FORMAT_RAW_B,
++	.lanes = SENSOR_MIPI_1_LANE,
++	.i2c_id = 0x7a,
++	.max_frame_length = 0x7fff,
++	.write_mode_fps = true,
++};
++
++#define PAGE		0xfd		/* register page select */
++#define APPLY		0x01		/* page 1: take over new exposure values */
++#define MAX_GAIN	0xa0
++
++static u8 read8(u8 addr)
++{
++	u8 val = 0;
++
++	kdSetI2CSpeed(200);
++	iReadRegI2C(&addr, 1, &val, 1, sensor.i2c_id);
++	return val;
++}
++
++static void write8(u8 addr, u8 val)
++{
++	u8 cmd[2] = {addr, val};
++
++	kdSetI2CSpeed(200);
++	iWriteRegI2C(cmd, 2, sensor.i2c_id);
++}
++
++static u16 read_id(void)
++{
++	u16 high;
++
++	write8(PAGE, 0);
++	high = read8(0x02);
++	return high << 8 | read8(0x03);
++}
++
++static void init_sensor(void)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(sp2509_init); i++)
++		write8(sp2509_init[i].addr, sp2509_init[i].val);
++}
++
++static void set_mode(int mode)
++{
++}
++
++static void set_dummy(void)
++{
++	write8(PAGE, 1);
++	write8(0x05, state.dummy_line >> 8);
++	write8(0x06, state.dummy_line);
++	write8(APPLY, 1);
++}
++
++static void set_shutter(u16 lines)
++{
++	write8(PAGE, 1);
++	write8(0x03, lines >> 8);
++	write8(0x04, lines);
++	write8(APPLY, 1);
++}
++
++static void set_gain(u16 gain)
++{
++	if (gain < BASEGAIN || gain > 15 * BASEGAIN)
++		return;
++	write8(PAGE, 1);
++	write8(0x24, min(gain / 4, MAX_GAIN));
++	write8(APPLY, 1);
++}
++
++static void set_test_pattern(bool on)
++{
++	write8(PAGE, 1);
++	write8(0x0d, on);
++}
++
++static void set_video_fps(u16 fps)
++{
++	if (state.autoflicker && (fps == 300 || fps == 150))
++		fps -= 4;
++	set_max_fps(fps, true);
++}
++
++static void set_register(u32 addr, u32 val)
++{
++}
++
++static u32 get_register(u32 addr)
++{
++	return 0;
++}
++
++UINT32 SP2509MIPISensorInit(PSENSOR_FUNCTION_STRUCT *functions)
++{
++	if (functions)
++		*functions = &sensor_functions;
++	return ERROR_NONE;
++}
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/sp2509_regs.h b/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/sp2509_regs.h
+new file mode 100644
+index 00000000..aa7fcc75
+--- /dev/null
++++ b/drivers/misc/mediatek/imgsensor/src/mt6735m/sp2509_mipi_raw/sp2509_regs.h
+@@ -0,0 +1,17 @@
++/* Register tables of the SP2509, taken from the stock kernel of the ECHO Moon */
++
++static const struct sensor_reg sp2509_init[] = {
++	{0xfd, 0x00}, {0x2f, 0x0c}, {0x34, 0x00}, {0x35, 0x21}, {0x30, 0x1d}, {0x33, 0x05},
++	{0xfd, 0x01}, {0x44, 0x00}, {0x2a, 0x4c}, {0x2b, 0x1e}, {0x2c, 0x60}, {0x25, 0x11},
++	{0x03, 0x03}, {0x04, 0xf8}, {0x09, 0x00}, {0x0a, 0x02}, {0x06, 0x0a}, {0x24, 0xf0},
++	{0x01, 0x01}, {0xfb, 0x73}, {0xfd, 0x01}, {0x16, 0x04}, {0x1c, 0x09}, {0x21, 0x46},
++	{0x6c, 0x00}, {0x6b, 0x00}, {0x84, 0x00}, {0x85, 0x10}, {0x86, 0x10}, {0x12, 0x04},
++	{0x13, 0x40}, {0x11, 0x20}, {0x33, 0x40}, {0xd0, 0x03}, {0xd1, 0x01}, {0xd2, 0x00},
++	{0xd3, 0x01}, {0xd4, 0x20}, {0x51, 0x14}, {0x52, 0x10}, {0x55, 0x30}, {0x58, 0x10},
++	{0x71, 0x10}, {0x6f, 0x40}, {0x75, 0x60}, {0x76, 0x10}, {0x8a, 0x22}, {0x8b, 0x22},
++	{0x19, 0x71}, {0x29, 0x01}, {0xfd, 0x01}, {0x9d, 0xea}, {0xa0, 0x29}, {0xa1, 0x04},
++	{0xad, 0x62}, {0xae, 0x00}, {0xaf, 0x85}, {0xb1, 0x01}, {0xac, 0x01}, {0xfd, 0x01},
++	{0xfc, 0x10}, {0xfe, 0x10}, {0xf9, 0x00}, {0xfa, 0x00}, {0x8e, 0x06}, {0x8f, 0x40},
++	{0x90, 0x04}, {0x91, 0xb0}, {0x45, 0x01}, {0x46, 0x00}, {0x47, 0x6c}, {0x48, 0x03},
++	{0x49, 0x8b}, {0x4a, 0x00}, {0x4b, 0x07}, {0x4c, 0x04}, {0x4d, 0xb7},
++};
 diff --git a/drivers/misc/mediatek/include/mt-plat/mt6735/include/mach/mt_battery_meter.h b/drivers/misc/mediatek/include/mt-plat/mt6735/include/mach/mt_battery_meter.h
 index 3b2cdb28..4ae46ae0 100644
 --- a/drivers/misc/mediatek/include/mt-plat/mt6735/include/mach/mt_battery_meter.h
@@ -14769,6 +16665,693 @@ index 00000000..17367ee8
 +V4701_PANEL(hx8394f_guoxian, hx8394f_auo4p7hd_guoxian_v4701, false);
 +V4701_PANEL(otm1287_boyi, otm1287_boe4p7hd_boyi_v4701, false);
 +V4701_PANEL(fl11281_huayu, fl11281_auo4p7hd_huayu_v4701, true);
+diff --git a/drivers/misc/mediatek/lens/Kconfig b/drivers/misc/mediatek/lens/Kconfig
+index 9bc86413..25caa2b7 100644
+--- a/drivers/misc/mediatek/lens/Kconfig
++++ b/drivers/misc/mediatek/lens/Kconfig
+@@ -37,3 +37,21 @@ config MTK_LENS_DW9714AF_SUPPORT
+     This config is used to enable the corresponding
+     lens driver for the camera sensor module
+     Set as y if the driver is used in this project
++
++config MTK_LENS_DW9718SAF_SUPPORT
++  bool "DW9718SAF Lens Driver"
++  default n
++  help
++    DW9718SAF Lens Driver
++    This config is used to enable the corresponding
++    lens driver for the camera sensor module
++    Set as y if the driver is used in this project
++
++config MTK_LENS_DW9814AF_SUPPORT
++  bool "DW9814AF Lens Driver"
++  default n
++  help
++    DW9814AF Lens Driver
++    This config is used to enable the corresponding
++    lens driver for the camera sensor module
++    Set as y if the driver is used in this project
+diff --git a/drivers/misc/mediatek/lens/main/Makefile b/drivers/misc/mediatek/lens/main/Makefile
+index d0837da3..a9a4155b 100644
+--- a/drivers/misc/mediatek/lens/main/Makefile
++++ b/drivers/misc/mediatek/lens/main/Makefile
+@@ -47,6 +47,14 @@ ifeq ($(CONFIG_MTK_LENS_DW9714AF_SUPPORT),y)
+ MAIN_CFILES += common/dw9714af/DW9714AF.c
+ endif
+ 
++ifeq ($(CONFIG_MTK_LENS_DW9718SAF_SUPPORT),y)
++MAIN_CFILES += common/dw9718saf/DW9718SAF.c
++endif
++
++ifeq ($(CONFIG_MTK_LENS_DW9814AF_SUPPORT),y)
++MAIN_CFILES += common/dw9814af/DW9814AF.c
++endif
++
+ obj-m := mainaf.o
+ mainaf-objs := $(MAIN_CFILES:.c=.o)
+ 
+@@ -54,5 +62,7 @@ else
+ 
+ obj-y      += main_lens.o
+ obj-$(CONFIG_MTK_LENS_DW9714AF_SUPPORT)    += common/dw9714af/
++obj-$(CONFIG_MTK_LENS_DW9718SAF_SUPPORT)    += common/dw9718saf/
++obj-$(CONFIG_MTK_LENS_DW9814AF_SUPPORT)    += common/dw9814af/
+ 
+ endif
+diff --git a/drivers/misc/mediatek/lens/main/common/dw9718saf/DW9718SAF.c b/drivers/misc/mediatek/lens/main/common/dw9718saf/DW9718SAF.c
+new file mode 100644
+index 00000000..4447bcb3
+--- /dev/null
++++ b/drivers/misc/mediatek/lens/main/common/dw9718saf/DW9718SAF.c
+@@ -0,0 +1,266 @@
++/*
++ * Copyright (C) 2015 MediaTek Inc.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++ * GNU General Public License for more details.
++ */
++
++/*
++ * DW9718SAF voice coil motor driver
++ *
++ *
++ */
++
++#include <linux/i2c.h>
++#include <linux/delay.h>
++#include <linux/uaccess.h>
++#include <linux/fs.h>
++
++#include "lens_info.h"
++
++
++#define AF_DRVNAME "DW9718SAF_DRV"
++#define AF_I2C_SLAVE_ADDR        0x18
++
++#define AF_DEBUG
++#ifdef AF_DEBUG
++#define LOG_INF(format, args...) pr_debug(AF_DRVNAME " [%s] " format, __func__, ##args)
++#else
++#define LOG_INF(format, args...)
++#endif
++
++
++static struct i2c_client *g_pstAF_I2Cclient;
++static int *g_pAF_Opened;
++static spinlock_t *g_pAF_SpinLock;
++
++
++static unsigned long g_u4AF_INF;
++static unsigned long g_u4AF_MACRO = 1023;
++static unsigned long g_u4TargetPosition;
++static unsigned long g_u4CurrPosition;
++
++static int i2c_read(u8 a_u2Addr, u8 *a_puBuff)
++{
++	int i4RetValue = 0;
++	char puReadCmd[1] = { (char)(a_u2Addr) };
++	i4RetValue = i2c_master_send(g_pstAF_I2Cclient, puReadCmd, 1);
++	if (i4RetValue != 2) {
++		LOG_INF(" I2C write failed!!\n");
++		return -1;
++	}
++
++	i4RetValue = i2c_master_recv(g_pstAF_I2Cclient, (char *)a_puBuff, 1);
++	if (i4RetValue != 1) {
++		LOG_INF(" I2C read failed!!\n");
++		return -1;
++	}
++
++	return 0;
++}
++
++static u8 read_data(u8 addr)
++{
++	u8 get_byte = 0;
++	i2c_read(addr, &get_byte);
++
++	return get_byte;
++}
++
++static int s4DW9718SAF_ReadReg(unsigned short *a_pu2Result)
++{
++	*a_pu2Result = (read_data(0x02) << 8) + (read_data(0x03) & 0xff);
++
++	return 0;
++}
++
++static int s4AF_WriteReg(u16 a_u2Data)
++{
++	int i4RetValue = 0;
++
++	char puSendCmd[3] = { 0x02, (char)(a_u2Data >> 8), (char)(a_u2Data & 0xFF) };
++
++	g_pstAF_I2Cclient->addr = AF_I2C_SLAVE_ADDR;
++
++	g_pstAF_I2Cclient->addr = g_pstAF_I2Cclient->addr >> 1;
++
++	i4RetValue = i2c_master_send(g_pstAF_I2Cclient, puSendCmd, 3);
++
++	if (i4RetValue < 0) {
++		LOG_INF("I2C send failed!!\n");
++		return -1;
++	}
++
++	return 0;
++}
++
++static inline int getAFInfo(__user stAF_MotorInfo *pstMotorInfo)
++{
++	stAF_MotorInfo stMotorInfo;
++
++	stMotorInfo.u4MacroPosition = g_u4AF_MACRO;
++	stMotorInfo.u4InfPosition = g_u4AF_INF;
++	stMotorInfo.u4CurrentPosition = g_u4CurrPosition;
++	stMotorInfo.bIsSupportSR = 1;
++
++	stMotorInfo.bIsMotorMoving = 1;
++
++	if (*g_pAF_Opened >= 1)
++		stMotorInfo.bIsMotorOpen = 1;
++	else
++		stMotorInfo.bIsMotorOpen = 0;
++
++	if (copy_to_user(pstMotorInfo, &stMotorInfo, sizeof(stAF_MotorInfo)))
++		LOG_INF("copy to user failed when getting motor information\n");
++
++	return 0;
++}
++
++static void initdrv(void)
++{
++	char puSendCmd2[2] = { 0x01, 0x39 };
++	char puSendCmd3[2] = { 0x05, 0x65 };
++
++	i2c_master_send(g_pstAF_I2Cclient, puSendCmd2, 2);
++	i2c_master_send(g_pstAF_I2Cclient, puSendCmd3, 2);
++}
++
++
++static inline int moveAF(unsigned long a_u4Position)
++{
++	int ret = 0;
++
++	if ((a_u4Position > g_u4AF_MACRO) || (a_u4Position < g_u4AF_INF)) {
++		LOG_INF("out of range\n");
++		return -EINVAL;
++	}
++
++	if (*g_pAF_Opened == 1) {
++		unsigned short InitPos;
++
++		initdrv();
++		ret = s4DW9718SAF_ReadReg(&InitPos);
++
++		if (ret == 0) {
++			LOG_INF("Init Pos %6d\n", InitPos);
++
++			spin_lock(g_pAF_SpinLock);
++			g_u4CurrPosition = (unsigned long)InitPos;
++			spin_unlock(g_pAF_SpinLock);
++
++		} else {
++			spin_lock(g_pAF_SpinLock);
++			g_u4CurrPosition = 0;
++			spin_unlock(g_pAF_SpinLock);
++		}
++
++		spin_lock(g_pAF_SpinLock);
++		*g_pAF_Opened = 2;
++		spin_unlock(g_pAF_SpinLock);
++	}
++
++	if (g_u4CurrPosition == a_u4Position)
++		return 0;
++
++	spin_lock(g_pAF_SpinLock);
++	g_u4TargetPosition = a_u4Position;
++	spin_unlock(g_pAF_SpinLock);
++
++	/* LOG_INF("move [curr] %d [target] %d\n", g_u4CurrPosition, g_u4TargetPosition); */
++
++
++	if (s4AF_WriteReg((unsigned short)g_u4TargetPosition) == 0) {
++		spin_lock(g_pAF_SpinLock);
++		g_u4CurrPosition = (unsigned long)g_u4TargetPosition;
++		spin_unlock(g_pAF_SpinLock);
++	} else {
++		LOG_INF("set I2C failed when moving the motor\n");
++	}
++
++	return 0;
++}
++
++static inline int setAFInf(unsigned long a_u4Position)
++{
++	spin_lock(g_pAF_SpinLock);
++	g_u4AF_INF = a_u4Position;
++	spin_unlock(g_pAF_SpinLock);
++	return 0;
++}
++
++static inline int setAFMacro(unsigned long a_u4Position)
++{
++	spin_lock(g_pAF_SpinLock);
++	g_u4AF_MACRO = a_u4Position;
++	spin_unlock(g_pAF_SpinLock);
++	return 0;
++}
++
++/* ////////////////////////////////////////////////////////////// */
++long DW9718SAF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command, unsigned long a_u4Param)
++{
++	long i4RetValue = 0;
++
++	switch (a_u4Command) {
++	case AFIOC_G_MOTORINFO:
++		i4RetValue = getAFInfo((__user stAF_MotorInfo *) (a_u4Param));
++		break;
++
++	case AFIOC_T_MOVETO:
++		i4RetValue = moveAF(a_u4Param);
++		break;
++
++	case AFIOC_T_SETINFPOS:
++		i4RetValue = setAFInf(a_u4Param);
++		break;
++
++	case AFIOC_T_SETMACROPOS:
++		i4RetValue = setAFMacro(a_u4Param);
++		break;
++
++	default:
++		LOG_INF("No CMD\n");
++		i4RetValue = -EPERM;
++		break;
++	}
++
++	return i4RetValue;
++}
++
++/* Main jobs: */
++/* 1.Deallocate anything that "open" allocated in private_data. */
++/* 2.Shut down the device on last close. */
++/* 3.Only called once on last time. */
++/* Q1 : Try release multiple times. */
++int DW9718SAF_Release(struct inode *a_pstInode, struct file *a_pstFile)
++{
++	LOG_INF("Start\n");
++
++	if (*g_pAF_Opened == 2)
++		LOG_INF("Wait\n");
++
++	if (*g_pAF_Opened) {
++		LOG_INF("Free\n");
++
++		spin_lock(g_pAF_SpinLock);
++		*g_pAF_Opened = 0;
++		spin_unlock(g_pAF_SpinLock);
++	}
++
++	LOG_INF("End\n");
++
++	return 0;
++}
++
++void DW9718SAF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient, spinlock_t *pAF_SpinLock, int *pAF_Opened)
++{
++	g_pstAF_I2Cclient = pstAF_I2Cclient;
++	g_pAF_SpinLock = pAF_SpinLock;
++	g_pAF_Opened = pAF_Opened;
++}
+diff --git a/drivers/misc/mediatek/lens/main/common/dw9718saf/Makefile b/drivers/misc/mediatek/lens/main/common/dw9718saf/Makefile
+new file mode 100644
+index 00000000..c221991d
+--- /dev/null
++++ b/drivers/misc/mediatek/lens/main/common/dw9718saf/Makefile
+@@ -0,0 +1,18 @@
++#
++# Copyright (C) 2015 MediaTek Inc.
++#
++# This program is free software: you can redistribute it and/or modify
++# it under the terms of the GNU General Public License version 2 as
++# published by the Free Software Foundation.
++#
++# This program is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++# GNU General Public License for more details.
++#
++
++#
++# Makefile for misc devices that really don't fit anywhere else.
++#
++
++obj-y += DW9718SAF.o
+diff --git a/drivers/misc/mediatek/lens/main/common/dw9814af/DW9814AF.c b/drivers/misc/mediatek/lens/main/common/dw9814af/DW9814AF.c
+new file mode 100644
+index 00000000..a1c6535e
+--- /dev/null
++++ b/drivers/misc/mediatek/lens/main/common/dw9814af/DW9814AF.c
+@@ -0,0 +1,247 @@
++/*
++ * Copyright (C) 2015 MediaTek Inc.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++ * GNU General Public License for more details.
++ */
++
++/*
++ * DW9814AF voice coil motor driver
++ *
++ *
++ */
++#include <linux/i2c.h>
++#include <linux/delay.h>
++#include <linux/uaccess.h>
++#include <linux/fs.h>
++
++#include "lens_info.h"
++
++
++#define AF_DRVNAME "DW9814AF_DRV"
++#define AF_I2C_SLAVE_ADDR        0x18
++
++#define AF_DEBUG
++#ifdef AF_DEBUG
++#define LOG_INF(format, args...) pr_debug(AF_DRVNAME " [%s] " format, __func__, ##args)
++#else
++#define LOG_INF(format, args...)
++#endif
++
++
++static struct i2c_client *g_pstAF_I2Cclient;
++static int *g_pAF_Opened;
++static spinlock_t *g_pAF_SpinLock;
++
++
++static unsigned long g_u4AF_INF;
++static unsigned long g_u4AF_MACRO = 1023;
++static unsigned long g_u4TargetPosition;
++static unsigned long g_u4CurrPosition;
++
++
++static int s4AF_ReadReg(unsigned short *a_pu2Result)
++{
++	int i4RetValue = 0;
++	char pBuff[2];
++
++	g_pstAF_I2Cclient->addr = AF_I2C_SLAVE_ADDR;
++
++	g_pstAF_I2Cclient->addr = g_pstAF_I2Cclient->addr >> 1;
++
++	i4RetValue = i2c_master_recv(g_pstAF_I2Cclient, pBuff, 2);
++
++	if (i4RetValue < 0) {
++		LOG_INF("I2C read failed!!\n");
++		return -1;
++	}
++
++	*a_pu2Result = (((u16) pBuff[0]) << 4) + (pBuff[1] >> 4);
++
++	return 0;
++}
++
++static int s4AF_WriteReg(u16 a_u2Data)
++{
++	int i4RetValue = 0;
++
++	char puSendCmd[2] = { (char)(a_u2Data >> 4), (char)((a_u2Data & 0xF) << 4) };
++
++	g_pstAF_I2Cclient->addr = AF_I2C_SLAVE_ADDR;
++
++	g_pstAF_I2Cclient->addr = g_pstAF_I2Cclient->addr >> 1;
++
++	i4RetValue = i2c_master_send(g_pstAF_I2Cclient, puSendCmd, 2);
++
++	if (i4RetValue < 0) {
++		LOG_INF("I2C send failed!!\n");
++		return -1;
++	}
++
++	return 0;
++}
++
++static inline int getAFInfo(__user stAF_MotorInfo *pstMotorInfo)
++{
++	stAF_MotorInfo stMotorInfo;
++
++	stMotorInfo.u4MacroPosition = g_u4AF_MACRO;
++	stMotorInfo.u4InfPosition = g_u4AF_INF;
++	stMotorInfo.u4CurrentPosition = g_u4CurrPosition;
++	stMotorInfo.bIsSupportSR = 1;
++
++	stMotorInfo.bIsMotorMoving = 1;
++
++	if (*g_pAF_Opened >= 1)
++		stMotorInfo.bIsMotorOpen = 1;
++	else
++		stMotorInfo.bIsMotorOpen = 0;
++
++	if (copy_to_user(pstMotorInfo, &stMotorInfo, sizeof(stAF_MotorInfo)))
++		LOG_INF("copy to user failed when getting motor information\n");
++
++	return 0;
++}
++
++static inline int moveAF(unsigned long a_u4Position)
++{
++	int ret = 0;
++
++	if ((a_u4Position > g_u4AF_MACRO) || (a_u4Position < g_u4AF_INF)) {
++		LOG_INF("out of range\n");
++		return -EINVAL;
++	}
++
++	if (*g_pAF_Opened == 1) {
++		unsigned short InitPos;
++
++		ret = s4AF_ReadReg(&InitPos);
++
++		if (ret == 0) {
++			LOG_INF("Init Pos %6d\n", InitPos);
++
++			spin_lock(g_pAF_SpinLock);
++			g_u4CurrPosition = (unsigned long)InitPos;
++			spin_unlock(g_pAF_SpinLock);
++
++		} else {
++			spin_lock(g_pAF_SpinLock);
++			g_u4CurrPosition = 0;
++			spin_unlock(g_pAF_SpinLock);
++		}
++
++		spin_lock(g_pAF_SpinLock);
++		*g_pAF_Opened = 2;
++		spin_unlock(g_pAF_SpinLock);
++	}
++
++	if (g_u4CurrPosition == a_u4Position)
++		return 0;
++
++	spin_lock(g_pAF_SpinLock);
++	g_u4TargetPosition = a_u4Position;
++	spin_unlock(g_pAF_SpinLock);
++
++	/* LOG_INF("move [curr] %d [target] %d\n", g_u4CurrPosition, g_u4TargetPosition); */
++
++
++	if (s4AF_WriteReg((unsigned short)g_u4TargetPosition) == 0) {
++		spin_lock(g_pAF_SpinLock);
++		g_u4CurrPosition = (unsigned long)g_u4TargetPosition;
++		spin_unlock(g_pAF_SpinLock);
++	} else {
++		LOG_INF("set I2C failed when moving the motor\n");
++	}
++
++	return 0;
++}
++
++static inline int setAFInf(unsigned long a_u4Position)
++{
++	spin_lock(g_pAF_SpinLock);
++	g_u4AF_INF = a_u4Position;
++	spin_unlock(g_pAF_SpinLock);
++	return 0;
++}
++
++static inline int setAFMacro(unsigned long a_u4Position)
++{
++	spin_lock(g_pAF_SpinLock);
++	g_u4AF_MACRO = a_u4Position;
++	spin_unlock(g_pAF_SpinLock);
++	return 0;
++}
++
++/* ////////////////////////////////////////////////////////////// */
++long DW9814AF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command, unsigned long a_u4Param)
++{
++	long i4RetValue = 0;
++
++	switch (a_u4Command) {
++	case AFIOC_G_MOTORINFO:
++		i4RetValue = getAFInfo((__user stAF_MotorInfo *) (a_u4Param));
++		break;
++
++	case AFIOC_T_MOVETO:
++		i4RetValue = moveAF(a_u4Param);
++		break;
++
++	case AFIOC_T_SETINFPOS:
++		i4RetValue = setAFInf(a_u4Param);
++		break;
++
++	case AFIOC_T_SETMACROPOS:
++		i4RetValue = setAFMacro(a_u4Param);
++		break;
++
++	default:
++		LOG_INF("No CMD\n");
++		i4RetValue = -EPERM;
++		break;
++	}
++
++	return i4RetValue;
++}
++
++/* Main jobs: */
++/* 1.Deallocate anything that "open" allocated in private_data. */
++/* 2.Shut down the device on last close. */
++/* 3.Only called once on last time. */
++/* Q1 : Try release multiple times. */
++int DW9814AF_Release(struct inode *a_pstInode, struct file *a_pstFile)
++{
++	LOG_INF("Start\n");
++
++	if (*g_pAF_Opened == 2) {
++		LOG_INF("Wait\n");
++		s4AF_WriteReg(200);
++		msleep(20);
++		s4AF_WriteReg(100);
++		msleep(20);
++	}
++
++	if (*g_pAF_Opened) {
++		LOG_INF("Free\n");
++
++		spin_lock(g_pAF_SpinLock);
++		*g_pAF_Opened = 0;
++		spin_unlock(g_pAF_SpinLock);
++	}
++
++	LOG_INF("End\n");
++
++	return 0;
++}
++
++void DW9814AF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient, spinlock_t *pAF_SpinLock, int *pAF_Opened)
++{
++	g_pstAF_I2Cclient = pstAF_I2Cclient;
++	g_pAF_SpinLock = pAF_SpinLock;
++	g_pAF_Opened = pAF_Opened;
++}
+diff --git a/drivers/misc/mediatek/lens/main/common/dw9814af/Makefile b/drivers/misc/mediatek/lens/main/common/dw9814af/Makefile
+new file mode 100644
+index 00000000..6d9a4a35
+--- /dev/null
++++ b/drivers/misc/mediatek/lens/main/common/dw9814af/Makefile
+@@ -0,0 +1,18 @@
++#
++# Copyright (C) 2015 MediaTek Inc.
++#
++# This program is free software: you can redistribute it and/or modify
++# it under the terms of the GNU General Public License version 2 as
++# published by the Free Software Foundation.
++#
++# This program is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++# GNU General Public License for more details.
++#
++
++#
++# Makefile for misc devices that really don't fit anywhere else.
++#
++
++obj-y += DW9814AF.o
+diff --git a/drivers/misc/mediatek/lens/main/inc/lens_info.h b/drivers/misc/mediatek/lens/main/inc/lens_info.h
+index 4f9edc98..c1f2a826 100644
+--- a/drivers/misc/mediatek/lens/main/inc/lens_info.h
++++ b/drivers/misc/mediatek/lens/main/inc/lens_info.h
+@@ -24,6 +24,8 @@
+ 
+ /* AFDRV_XXXX be the same as AF_DRVNAME in (*af).c */
+ #define AFDRV_DW9714AF "DW9714AF"
++#define AFDRV_DW9718SAF "DW9718SAF"
++#define AFDRV_DW9814AF "DW9814AF"
+ 
+ /* Structures */
+ typedef struct {
+diff --git a/drivers/misc/mediatek/lens/main/inc/lens_list.h b/drivers/misc/mediatek/lens/main/inc/lens_list.h
+index 1ee83c95..d7996e0c 100644
+--- a/drivers/misc/mediatek/lens/main/inc/lens_list.h
++++ b/drivers/misc/mediatek/lens/main/inc/lens_list.h
+@@ -26,4 +26,26 @@ extern long DW9714AF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
+ extern int DW9714AF_Release(struct inode *a_pstInode, struct file *a_pstFile);
+ #endif
+ 
++#ifdef CONFIG_MTK_LENS_DW9718SAF_SUPPORT
++#define DW9718SAF_SetI2Cclient DW9718SAF_SetI2Cclient_Main
++#define DW9718SAF_Ioctl DW9718SAF_Ioctl_Main
++#define DW9718SAF_Release DW9718SAF_Release_Main
++extern void DW9718SAF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient, spinlock_t *pAF_SpinLock,
++				  int *pAF_Opened);
++extern long DW9718SAF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
++			   unsigned long a_u4Param);
++extern int DW9718SAF_Release(struct inode *a_pstInode, struct file *a_pstFile);
++#endif
++
++#ifdef CONFIG_MTK_LENS_DW9814AF_SUPPORT
++#define DW9814AF_SetI2Cclient DW9814AF_SetI2Cclient_Main
++#define DW9814AF_Ioctl DW9814AF_Ioctl_Main
++#define DW9814AF_Release DW9814AF_Release_Main
++extern void DW9814AF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient, spinlock_t *pAF_SpinLock,
++				  int *pAF_Opened);
++extern long DW9814AF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
++			   unsigned long a_u4Param);
++extern int DW9814AF_Release(struct inode *a_pstInode, struct file *a_pstFile);
++#endif
++
+ #endif
+diff --git a/drivers/misc/mediatek/lens/main/main_lens.c b/drivers/misc/mediatek/lens/main/main_lens.c
+index ee36819e..530cd369 100644
+--- a/drivers/misc/mediatek/lens/main/main_lens.c
++++ b/drivers/misc/mediatek/lens/main/main_lens.c
+@@ -71,6 +71,12 @@ static stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
+ #ifdef CONFIG_MTK_LENS_DW9714AF_SUPPORT
+ 	{1, AFDRV_DW9714AF, DW9714AF_SetI2Cclient, DW9714AF_Ioctl, DW9714AF_Release},
+ #endif
++#ifdef CONFIG_MTK_LENS_DW9814AF_SUPPORT
++	{1, AFDRV_DW9814AF, DW9814AF_SetI2Cclient, DW9814AF_Ioctl, DW9814AF_Release},
++#endif
++#ifdef CONFIG_MTK_LENS_DW9718SAF_SUPPORT
++	{1, AFDRV_DW9718SAF, DW9718SAF_SetI2Cclient, DW9718SAF_Ioctl, DW9718SAF_Release},
++#endif
+ };
+ 
+ static stAF_DrvList *g_pstAF_CurDrv;
 diff --git a/drivers/misc/mediatek/power/mt6735/charging_hw_fan5405.c b/drivers/misc/mediatek/power/mt6735/charging_hw_fan5405.c
 new file mode 100644
 index 00000000..8697cac1

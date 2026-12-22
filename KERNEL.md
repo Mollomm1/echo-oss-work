@@ -3,7 +3,7 @@
 Linux 3.18.41 for Android 7.0. The base is the published source of the Homtom
 HT17 Pro (same MT6737M platform); ECHO never released theirs. Missing drivers
 come from Coolpad Note 3 and Moto E4 Plus sources, or were written from the
-behaviour of the stock kernel (LCD panels, FT5436 touchscreen).
+behaviour of the stock kernel (LCD panels, FT5436 touchscreen, cameras, flash).
 
 ## Build and try
 
@@ -16,6 +16,16 @@ behaviour of the stock kernel (LCD panels, FT5436 touchscreen).
 the installed system and the crash log is saved to `out/logs/`. The build uses
 the Docker image from `docker/` and the GCC 4.9 from the TWRP source tree.
 
+## Install
+
+`build_test.sh` leaves the image it booted in `out/test-twrp-osskernel.img`.
+Once an image works from memory, flash it from fastboot mode:
+
+    fastboot flash boot IMAGE
+    fastboot flash boot out/boot-noverity.img    # back to the stock kernel
+
+## Notes
+
 The device tree is the stock one, decompiled. Drivers must use its `compatible`
 names; it also has placeholder I2C addresses (touch, light sensor).
 
@@ -27,17 +37,30 @@ names; it also has placeholder I2C addresses (touch, light sensor).
 | Wi-Fi | connects |
 | Battery gauge, USB charging | works, charger registers identical to stock |
 | Light, proximity, accelerometer | detected, deliver data |
-| Touch | driver loads; to be confirmed by hand |
-| Modem, Bluetooth, sound, headset, GPS, USB OTG, microSD | not tested |
-| Deep sleep on battery | not tested |
-| Camera, flashlight | missing drivers |
+| Touch, speaker, microphone, Bluetooth, deep sleep | works |
+| Rear camera (Hi-843S, autofocus) and front camera (SP2509), photo and video | works |
+| Flash and torch | works |
+| Headset, GPS, USB OTG, microSD | not tested |
+| Modem (SIM, calls, mobile data) | not supported |
 | Fingerprint reader (Sunwave) | no source found |
 | IR transmitter, touch firmware update | left out |
 
 ## Checking against the stock kernel
 - `scripts/compare_kernels.py`: machine code, function by function
 - `scripts/compare_data.py`: settings tables (speeds, voltages, registers)
+- `scripts/compare_sensor.py`: camera drivers, both run in an emulator with the
+  same calls; I2C traffic, delays and results must match
+- `scripts/compare_power.py`: the same for camera power, flash LED and focus motor
 - `scripts/kernel_health.sh` (TWRP), `scripts/android_health.sh` (Android)
+
+The emulator scripts need `unicorn` (installed in `tools/venv`) and symbol lists
+(`System.map` for our kernel, a `kallsyms` listing for the stock one). One
+difference is intended: with blank calibration memory the stock Hi-843 driver
+sets the colour gains to 0, ours keeps the defaults.
+
+Stock Android picks camera drivers by their position in `kd_sensorlist.h`, so
+that list must keep the order of the stock kernel. The stock kernel also knows
+three sensors that this phone does not have; they have no driver here.
 
 ECHO limits the CPU to 1092 MHz where the HT17 Pro table allows 1248 MHz at the
 same voltage; the port follows ECHO.
