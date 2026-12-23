@@ -1,0 +1,3 @@
+# The Mali driver reports frames and loads to the GPU frequency control here, from every program that draws
+genfscon proc /ged u:object_r:proc_ged:s0
+genfscon sysfs /devices/platform/battery/power_supply u:object_r:sysfs_batteryinfo:s0

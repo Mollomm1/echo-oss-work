@@ -1,0 +1,7 @@
+/(vendor|system/vendor)/bin/stock7/.+      u:object_r:mtk_stock_exec:s0
+/(vendor|system/vendor)/lib(64)?/stock7(/.*)?  u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/hw/(gralloc|hwcomposer)\.mt6[0-9m]*\.so  u:object_r:same_process_hal_file:s0
+/dev/mali0      u:object_r:gpu_device:s0
+/dev/mtk_disp_mgr  u:object_r:graphics_device:s0
+# Calibration data of the phone, partitions of its own
+/(nvdata|protect_f|protect_s)(/.*)?  u:object_r:mnt_vendor_file:s0

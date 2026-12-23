@@ -1,0 +1,55 @@
+# Platform, read by the stock libraries
+ro.mediatek.chip_ver=S01
+ro.mediatek.platform=MT6737M
+ro.mediatek.version.branch=alps-mp-n0.mp1
+ro.mediatek.version.release=alps-mp-n0.mp1-V1.0.2_yl6737m.65.o.n_P14
+ro.mediatek.version.sdk=4
+ro.mtk_microtrust_tee_support=1
+
+# Display
+ro.sf.lcd_density=320
+ro.surface_flinger.max_frame_buffer_acquired_buffers=3
+ro.hardware.egl=mali
+ro.opengles.version=196609
+qemu.hw.mainkeys=0
+ro.mtk_pq_support=2
+ro.mtk_pq_color_mode=1
+debug.sf.disable_backpressure=1
+debug.sf.latch_unsignaled=1
+
+# Media, camera
+mtk.vdec.waitkeyframeforplay=1
+ro.media.maxmem=500000000
+ro.camera.sound.forced=0
+ro.mtk_cam_mfb_support=0
+ro.mtk_cam_cfb=1
+
+# Volume steps
+ro.config.vc_call_vol_steps=14
+ro.config.media_vol_steps=30
+
+# Wi-Fi, Bluetooth, GPS
+wifi.interface=wlan0
+wifi.direct.interface=p2p0
+mediatek.wlan.chip=CONSYS_MT6735
+mediatek.wlan.module.postfix=_consys_mt6735
+ro.mediatek.wlan.wsc=1
+ro.mediatek.wlan.p2p=1
+mediatek.wlan.ctia=0
+ro.mtk_wlan_support=1
+ro.mtk_bt_support=1
+ro.mtk_gps_support=1
+persist.mtk.wcn.combo.chipid=-1
+persist.mtk.wcn.patch.version=-1
+persist.mtk.wcn.dynamic.dump=0
+persist.mtk.wcn.fwlog.status=0
+persist.mtk.connsys.poweron.ctl=0
+service.wcn.driver.ready=no
+service.wcn.coredump.mode=0
+
+# USB
+ro.sys.usb.storage.type=mtp
+ro.sys.usb.bicr=no
+
+# No calls or mobile data: the modem is not supported
+ro.radio.noril=yes

@@ -1,0 +1,526 @@
+diff --git a/audio/core/all-versions/default/Device.cpp b/audio/core/all-versions/default/Device.cpp
+index 6260ba1..524c4b2 100644
+--- a/audio/core/all-versions/default/Device.cpp
++++ b/audio/core/all-versions/default/Device.cpp
+@@ -278,6 +278,21 @@ Return<void> Device::createAudioPatch(const hidl_vec<AudioPortConfig>& sources,
+     return Void();
+ }
+ 
++// struct audio_port_config of Android 7, for the stock driver: it has no "flags" before "ext"
++struct StockPortConfig {
++    explicit StockPortConfig(const audio_port_config& c) {
++        memcpy(before, &c, sizeof(before));
++        ext = c.ext;
++    }
++    uint32_t before[offsetof(audio_port_config, flags) / sizeof(uint32_t)];
++    decltype(audio_port_config::ext) ext;
++};
++static_assert(sizeof(StockPortConfig) == sizeof(audio_port_config) - sizeof(audio_io_flags));
++
++static std::vector<StockPortConfig> toStock(const audio_port_config* configs, size_t count) {
++    return std::vector<StockPortConfig>(configs, configs + count);
++}
++
+ std::tuple<Result, AudioPatchHandle> Device::createOrUpdateAudioPatch(
+         AudioPatchHandle patch, const hidl_vec<AudioPortConfig>& sources,
+         const hidl_vec<AudioPortConfig>& sinks) {
+@@ -285,10 +300,16 @@ std::tuple<Result, AudioPatchHandle> Device::createOrUpdateAudioPatch(
+     if (version() >= AUDIO_DEVICE_API_VERSION_3_0) {
+         std::unique_ptr<audio_port_config[]> halSources(HidlUtils::audioPortConfigsToHal(sources));
+         std::unique_ptr<audio_port_config[]> halSinks(HidlUtils::audioPortConfigsToHal(sinks));
++        auto stockSources = toStock(halSources.get(), sources.size());
++        auto stockSinks = toStock(halSinks.get(), sinks.size());
+         audio_patch_handle_t halPatch = static_cast<audio_patch_handle_t>(patch);
+-        retval = analyzeStatus("create_audio_patch",
+-                               mDevice->create_audio_patch(mDevice, sources.size(), &halSources[0],
+-                                                           sinks.size(), &halSinks[0], &halPatch));
++        retval = analyzeStatus(
++                "create_audio_patch",
++                mDevice->create_audio_patch(
++                        mDevice, sources.size(),
++                        reinterpret_cast<const audio_port_config*>(stockSources.data()),
++                        sinks.size(),
++                        reinterpret_cast<const audio_port_config*>(stockSinks.data()), &halPatch));
+         if (retval == Result::OK) {
+             patch = static_cast<AudioPatchHandle>(halPatch);
+         }
+@@ -306,6 +327,11 @@ Return<Result> Device::releaseAudioPatch(int32_t patch) {
+ }
+ 
+ Return<void> Device::getAudioPort(const AudioPort& port, getAudioPort_cb _hidl_cb) {
++    // struct audio_port has a different size in the stock driver (Android 7)
++    if (version() >= AUDIO_DEVICE_API_VERSION_3_0) {
++        _hidl_cb(Result::NOT_SUPPORTED, port);
++        return Void();
++    }
+     audio_port halPort;
+     HidlUtils::audioPortToHal(port, &halPort);
+     Result retval = analyzeStatus("get_audio_port", mDevice->get_audio_port(mDevice, &halPort));
+@@ -321,8 +347,11 @@ Return<Result> Device::setAudioPortConfig(const AudioPortConfig& config) {
+     if (version() >= AUDIO_DEVICE_API_VERSION_3_0) {
+         struct audio_port_config halPortConfig;
+         HidlUtils::audioPortConfigToHal(config, &halPortConfig);
++        StockPortConfig stockPortConfig(halPortConfig);
+         return analyzeStatus("set_audio_port_config",
+-                             mDevice->set_audio_port_config(mDevice, &halPortConfig));
++                             mDevice->set_audio_port_config(
++                                     mDevice, reinterpret_cast<const audio_port_config*>(
++                                                      &stockPortConfig)));
+     }
+     return Result::NOT_SUPPORTED;
+ }
+diff --git a/bluetooth/1.0/default/Android.bp b/bluetooth/1.0/default/Android.bp
+index f66c25e..11065f6 100644
+--- a/bluetooth/1.0/default/Android.bp
++++ b/bluetooth/1.0/default/Android.bp
+@@ -31,6 +31,7 @@ cc_library_shared {
+         "libhidlbase",
+         "liblog",
+         "libutils",
++        "libvndksupport",
+     ],
+     static_libs: [
+         "android.hardware.bluetooth-async",
+@@ -118,6 +119,8 @@ cc_binary {
+     defaults: ["hidl_defaults"],
+     relative_install_path: "hw",
+     vendor: true,
++    // the stock library for the chip only exists in 32 bits
++    compile_multilib: "32",
+     init_rc: ["android.hardware.bluetooth@1.0-service.rc"],
+     srcs: ["service.cpp"],
+ 
+diff --git a/bluetooth/1.0/default/h4_protocol.cc b/bluetooth/1.0/default/h4_protocol.cc
+index 8c24f76..9298a71 100644
+--- a/bluetooth/1.0/default/h4_protocol.cc
++++ b/bluetooth/1.0/default/h4_protocol.cc
+@@ -30,12 +30,15 @@ namespace bluetooth {
+ namespace hci {
+ 
+ size_t H4Protocol::Send(uint8_t type, const uint8_t* data, size_t length) {
+-  struct iovec iov[] = {{&type, sizeof(type)},
+-                        {const_cast<uint8_t*>(data), length}};
++  // One write per packet: for MediaTek's /dev/stpbt every write is a message to
++  // the chip, and the kernel splits writev into several of them.
++  std::vector<uint8_t> packet;
++  packet.reserve(length + 1);
++  packet.push_back(type);
++  packet.insert(packet.end(), data, data + length);
+   ssize_t ret = 0;
+   do {
+-    ret =
+-        TEMP_FAILURE_RETRY(writev(uart_fd_, iov, sizeof(iov) / sizeof(iov[0])));
++    ret = TEMP_FAILURE_RETRY(write(uart_fd_, packet.data(), packet.size()));
+   } while (-1 == ret && EAGAIN == errno);
+ 
+   if (ret == -1) {
+diff --git a/bluetooth/1.0/default/vendor_interface.cc b/bluetooth/1.0/default/vendor_interface.cc
+index d809313..7234cc8 100644
+--- a/bluetooth/1.0/default/vendor_interface.cc
++++ b/bluetooth/1.0/default/vendor_interface.cc
+@@ -19,6 +19,7 @@
+ #define LOG_TAG "android.hardware.bluetooth@1.0-impl"
+ #include <cutils/properties.h>
+ #include <utils/Log.h>
++#include <vndksupport/linker.h>
+ 
+ #include <dlfcn.h>
+ #include <fcntl.h>
+@@ -191,7 +192,7 @@ bool VendorInterface::Open(InitializeCompleteCallback initialize_complete_cb,
+ 
+   // Initialize vendor interface
+ 
+-  lib_handle_ = dlopen(VENDOR_LIBRARY_NAME, RTLD_NOW);
++  lib_handle_ = android_load_sphal_library(VENDOR_LIBRARY_NAME, RTLD_NOW);
+   if (!lib_handle_) {
+     ALOGE("%s unable to open %s (%s)", __func__, VENDOR_LIBRARY_NAME,
+           dlerror());
+@@ -208,9 +209,11 @@ bool VendorInterface::Open(InitializeCompleteCallback initialize_complete_cb,
+ 
+   // Get the local BD address
+ 
+-  uint8_t local_bda[BluetoothAddress::kBytes];
++  // MediaTek's library reads the address from the NVRAM itself and writes it
++  // to the chip, so it is no error when no property has it.
++  uint8_t local_bda[BluetoothAddress::kBytes] = {};
+   if (!BluetoothAddress::get_local_address(local_bda)) {
+-    LOG_ALWAYS_FATAL("%s: No Bluetooth Address!", __func__);
++    ALOGI("%s: no Bluetooth address set, the vendor library has it", __func__);
+   }
+   int status = lib_interface_->init(&lib_callbacks, (unsigned char*)local_bda);
+   if (status) {
+diff --git a/camera/device/1.0/default/CameraDevice.cpp b/camera/device/1.0/default/CameraDevice.cpp
+index cbea3f0..7919e42 100644
+--- a/camera/device/1.0/default/CameraDevice.cpp
++++ b/camera/device/1.0/default/CameraDevice.cpp
+@@ -135,10 +135,37 @@ void CameraDevice::setConnectionStatus(bool connected) {
+     return;
+ }
+ 
++CameraDevice::StockWindowBuffer::StockWindowBuffer(
++        buffer_handle_t imported, int w, int h, int s, int f, int u) :
++        common{0x5f626672 /* "_bfr" */, 96, {}, incRef, decRef},
++        width(w), height(h), stride(s), format(f), usage(u), reserved{},
++        handle(imported), reserved_proc{}, references(1) {
++}
++
++void CameraDevice::StockWindowBuffer::incRef(Base* base) {
++    reinterpret_cast<StockWindowBuffer*>(base)->references++;
++}
++
++void CameraDevice::StockWindowBuffer::decRef(Base* base) {
++    StockWindowBuffer* buffer = reinterpret_cast<StockWindowBuffer*>(base);
++    if (--buffer->references == 0) {
++        sHandleImporter.freeBuffer(buffer->handle);
++        delete buffer;
++    }
++}
++
++bool CameraDevice::CameraPreviewWindow::findBufferId(buffer_handle_t* buffer, uint64_t* id) {
++    Mutex::Autolock _l(mLock);
++    auto it = mBufferIdMap.find(buffer);
++    if (it == mBufferIdMap.end()) return false;
++    *id = it->second;
++    return true;
++}
++
+ void CameraDevice::CameraPreviewWindow::cleanUpCirculatingBuffers() {
+     Mutex::Autolock _l(mLock);
+     for (auto pair : mCirculatingBuffers) {
+-        sHandleImporter.freeBuffer(pair.second);
++        StockWindowBuffer::decRef(&pair.second->common);
+     }
+     mCirculatingBuffers.clear();
+     mBufferIdMap.clear();
+@@ -171,11 +198,14 @@ int CameraDevice::sDequeueBuffer(struct preview_stream_ops* w,
+                         s = Status::INTERNAL_ERROR;
+                         return;
+                     } else {
+-                        object->mCirculatingBuffers[bufferId] = importedBuf;
+-                        object->mBufferIdMap[&(object->mCirculatingBuffers[bufferId])] = bufferId;
++                        StockWindowBuffer* newBuf = new StockWindowBuffer(importedBuf,
++                                object->mWidth, object->mHeight, strd, object->mFormat,
++                                object->mUsage);
++                        object->mCirculatingBuffers[bufferId] = newBuf;
++                        object->mBufferIdMap[&newBuf->handle] = bufferId;
+                     }
+                 }
+-                *buffer = &(object->mCirculatingBuffers[bufferId]);
++                *buffer = &object->mCirculatingBuffers[bufferId]->handle;
+                 *stride = strd;
+             }
+         });
+@@ -192,7 +222,8 @@ int CameraDevice::sEnqueueBuffer(struct preview_stream_ops* w, buffer_handle_t*
+         ALOGE("%s: camera HAL calling preview ops while there is no preview window!", __FUNCTION__);
+         return INVALID_OPERATION;
+     }
+-    uint64_t bufferId = object->mBufferIdMap.at(buffer);
++    uint64_t bufferId;
++    if (!object->findBufferId(buffer, &bufferId)) return BAD_VALUE;
+     return getStatusT(object->mPreviewCallback->enqueueBuffer(bufferId));
+ }
+ 
+@@ -202,7 +233,8 @@ int CameraDevice::sCancelBuffer(struct preview_stream_ops* w, buffer_handle_t* b
+         ALOGE("%s: camera HAL calling preview ops while there is no preview window!", __FUNCTION__);
+         return INVALID_OPERATION;
+     }
+-    uint64_t bufferId = object->mBufferIdMap.at(buffer);
++    uint64_t bufferId;
++    if (!object->findBufferId(buffer, &bufferId)) return BAD_VALUE;
+     return getStatusT(object->mPreviewCallback->cancelBuffer(bufferId));
+ }
+ 
+@@ -226,6 +258,9 @@ int CameraDevice::sSetBuffersGeometry(struct preview_stream_ops* w,
+     }
+ 
+     object->cleanUpCirculatingBuffers();
++    object->mWidth = width;
++    object->mHeight = height;
++    object->mFormat = format;
+     return getStatusT(
+             object->mPreviewCallback->setBuffersGeometry(width, height, (PixelFormat) format));
+ }
+@@ -259,6 +294,7 @@ int CameraDevice::sSetUsage(struct preview_stream_ops* w, int usage) {
+     }
+ 
+     object->cleanUpCirculatingBuffers();
++    object->mUsage = usage;
+     return getStatusT(object->mPreviewCallback->setUsage((BufferUsage)usage));
+ }
+ 
+@@ -359,10 +395,14 @@ CameraDevice::CameraHeapMemory::~CameraHeapMemory() {
+ }
+ 
+ // shared memory methods
++// The camera that is open. MediaTek's driver asks for memory without saying which camera it is for (user is NULL,
++// nothing used it before Android 8), and it opens one camera at a time.
++static std::atomic<CameraDevice*> sOpenDevice(nullptr);
++
+ camera_memory_t* CameraDevice::sGetMemory(int fd, size_t buf_size, uint_t num_bufs, void *user) {
+     ALOGV("%s", __FUNCTION__);
+-    CameraDevice* object = static_cast<CameraDevice*>(user);
+-    if (object->mDeviceCallback == nullptr) {
++    CameraDevice* object = user != nullptr ? static_cast<CameraDevice*>(user) : sOpenDevice.load();
++    if (object == nullptr || object->mDeviceCallback == nullptr) {
+         ALOGE("%s: camera HAL request memory while camera is not opened!", __FUNCTION__);
+         return nullptr;
+     }
+@@ -416,10 +456,45 @@ void CameraDevice::sNotifyCb(int32_t msg_type, int32_t ext1, int32_t ext2, void
+     ALOGV("%s", __FUNCTION__);
+     CameraDevice* object = static_cast<CameraDevice*>(user);
+     if (object->mDeviceCallback != nullptr) {
++        // The camera service may be in takePicture() when the focus is ready. It then holds its lock until the
++        // driver answers, and the driver would wait for this message to return.
++        if (msg_type == CAMERA_MSG_FOCUS || msg_type == CAMERA_MSG_FOCUS_MOVE) {
++            object->mFocusNotifier->post(msg_type, ext1, ext2);
++            return;
++        }
+         object->mDeviceCallback->notifyCallback((NotifyCallbackMsg) msg_type, ext1, ext2);
+     }
+ }
+ 
++void CameraDevice::FocusNotifier::start(const sp<ICameraDeviceCallback>& callback) {
++    std::shared_ptr<FocusNotifier> self = shared_from_this();
++    // Never joined: it may still deliver a message while the camera is closed, and ends after that
++    std::thread([self, callback] {
++        std::unique_lock<std::mutex> lock(self->mLock);
++        while (true) {
++            self->mChanged.wait(lock, [&] { return self->mStopped || !self->mMessages.empty(); });
++            if (self->mStopped) return;
++            Message m = self->mMessages.front();
++            self->mMessages.pop_front();
++            lock.unlock();
++            callback->notifyCallback((NotifyCallbackMsg) m.type, m.ext1, m.ext2).isOk();
++            lock.lock();
++        }
++    }).detach();
++}
++
++void CameraDevice::FocusNotifier::post(int32_t type, int32_t ext1, int32_t ext2) {
++    std::lock_guard<std::mutex> lock(mLock);
++    mMessages.push_back({type, ext1, ext2});
++    mChanged.notify_one();
++}
++
++void CameraDevice::FocusNotifier::stop() {
++    std::lock_guard<std::mutex> lock(mLock);
++    mStopped = true;
++    mChanged.notify_one();
++}
++
+ void CameraDevice::sDataCb(int32_t msg_type, const camera_memory_t *data, unsigned int index,
+         camera_frame_metadata_t *metadata, void *user) {
+     ALOGV("%s", __FUNCTION__);
+@@ -711,6 +786,9 @@ Return<Status> CameraDevice::open(const sp<ICameraDeviceCallback>& callback) {
+ 
+     initHalPreviewWindow();
+     mDeviceCallback = callback;
++    sOpenDevice = this;
++    mFocusNotifier = std::make_shared<FocusNotifier>();
++    mFocusNotifier->start(callback);
+ #ifdef QTI_CAMERA_DEVICE
+     mQDeviceCallback =
+         vendor::qti::hardware::camera::device::V1_0::IQCameraDeviceCallback::castFrom(callback);
+@@ -1062,6 +1140,9 @@ void CameraDevice::closeLocked() {
+             ALOGE("Could not close camera %s: %d", mCameraId.c_str(), rc);
+         }
+         mDevice = nullptr;
++        mFocusNotifier->stop();
++        CameraDevice* self = this;
++        sOpenDevice.compare_exchange_strong(self, nullptr);
+     }
+ }
+ 
+diff --git a/camera/device/1.0/default/CameraDevice_1_0.h b/camera/device/1.0/default/CameraDevice_1_0.h
+index 2b35a73..ea420a4 100644
+--- a/camera/device/1.0/default/CameraDevice_1_0.h
++++ b/camera/device/1.0/default/CameraDevice_1_0.h
+@@ -17,6 +17,12 @@
+ #ifndef ANDROID_HARDWARE_CAMERA_DEVICE_V1_0_CAMERADEVICE_H
+ #define ANDROID_HARDWARE_CAMERA_DEVICE_V1_0_CAMERADEVICE_H
+ 
++#include <atomic>
++#include <condition_variable>
++#include <deque>
++#include <memory>
++#include <mutex>
++#include <thread>
+ #include <unordered_map>
+ #include "utils/Mutex.h"
+ #include "utils/SortedVector.h"
+@@ -147,6 +153,32 @@ private:
+ 
+     camera_device_t* mDevice = nullptr;
+ 
++    // A preview buffer as Android 7 had it. MediaTek's driver gets the address of "handle" and takes the other
++    // fields from in front of it: it counts references and checks the size.
++    struct StockWindowBuffer {
++        struct Base {
++            int magic;
++            int version;
++            void* reserved[4];
++            void (*incRef)(Base* base);
++            void (*decRef)(Base* base);
++        } common;
++        int width;
++        int height;
++        int stride;
++        int format;
++        int usage;
++        void* reserved[2];
++        buffer_handle_t handle;
++        void* reserved_proc[8];
++        // not part of Android 7's structure
++        std::atomic<int> references;
++
++        StockWindowBuffer(buffer_handle_t imported, int w, int h, int s, int f, int u);
++        static void incRef(Base* base);
++        static void decRef(Base* base);  // the last one frees the buffer
++    };
++
+     void initHalPreviewWindow();
+     struct CameraPreviewWindow : public preview_stream_ops {
+         // Called when we expect buffer will be re-allocated
+@@ -154,10 +186,31 @@ private:
+ 
+         Mutex mLock;
+         sp<ICameraDevicePreviewCallback> mPreviewCallback = nullptr;
+-        std::unordered_map<uint64_t, buffer_handle_t> mCirculatingBuffers;
++        std::unordered_map<uint64_t, StockWindowBuffer*> mCirculatingBuffers;
+         std::unordered_map<buffer_handle_t*, uint64_t> mBufferIdMap;
++        int mWidth = 0;
++        int mHeight = 0;
++        int mFormat = 0;
++        int mUsage = 0;
++
++        // Id of a buffer that the driver has, false if it is none of the current ones
++        bool findBufferId(buffer_handle_t* buffer, uint64_t* id);
+     } mHalPreviewWindow;
+ 
++    // Delivers the messages about the focus in a thread of its own
++    struct FocusNotifier : public std::enable_shared_from_this<FocusNotifier> {
++        void start(const sp<ICameraDeviceCallback>& callback);
++        void post(int32_t type, int32_t ext1, int32_t ext2);
++        void stop();
++    private:
++        struct Message { int32_t type, ext1, ext2; };
++        std::mutex mLock;
++        std::condition_variable mChanged;
++        std::deque<Message> mMessages;
++        bool mStopped = false;
++    };
++    std::shared_ptr<FocusNotifier> mFocusNotifier;
++
+     // gating access to mDevice, mInitFail, mDisconnected
+     mutable Mutex mLock;
+ 
+diff --git a/gnss/1.0/default/Gnss.cpp b/gnss/1.0/default/Gnss.cpp
+index 7d1cacf..ce43ad8 100644
+--- a/gnss/1.0/default/Gnss.cpp
++++ b/gnss/1.0/default/Gnss.cpp
+@@ -260,8 +260,8 @@ void Gnss::nmeaCb(GpsUtcTime timestamp, const char* nmea, int length) {
+         return;
+     }
+ 
+-    android::hardware::hidl_string nmeaString;
+-    nmeaString.setToExternal(nmea, length);
++    // a copy, because MediaTek's sentences do not end with a zero
++    android::hardware::hidl_string nmeaString(nmea, length);
+     auto ret = sGnssCbIface->gnssNmeaCb(timestamp, nmeaString);
+     if (!ret.isOk()) {
+         ALOGE("%s: Unable to invoke callback", __func__);
+diff --git a/sensors/1.0/default/Sensors.cpp b/sensors/1.0/default/Sensors.cpp
+index 1100dd6..8fac29b 100644
+--- a/sensors/1.0/default/Sensors.cpp
++++ b/sensors/1.0/default/Sensors.cpp
+@@ -94,8 +94,11 @@ Sensors::Sensors()
+     }
+ 
+     // Require all the old HAL APIs to be present except for injection, which
+-    // is considered optional.
+-    CHECK_GE(getHalDeviceVersion(), SENSORS_DEVICE_API_VERSION_1_3);
++    // is considered optional. Drivers of version 1.0 have neither batch() nor
++    // flush(), see below.
++    if (getHalDeviceVersion() != SENSORS_DEVICE_API_VERSION_1_0) {
++        CHECK_GE(getHalDeviceVersion(), SENSORS_DEVICE_API_VERSION_1_3);
++    }
+ 
+     if (getHalDeviceVersion() == SENSORS_DEVICE_API_VERSION_1_4) {
+         if (mSensorDevice->inject_sensor_data == nullptr) {
+@@ -150,11 +153,22 @@ Return<Result> Sensors::setOperationMode(OperationMode mode) {
+ 
+ Return<Result> Sensors::activate(
+         int32_t sensor_handle, bool enabled) {
+-    return ResultFromStatus(
+-            mSensorDevice->activate(
+-                reinterpret_cast<sensors_poll_device_t *>(mSensorDevice),
+-                sensor_handle,
+-                enabled));
++    int err = mSensorDevice->activate(
++            reinterpret_cast<sensors_poll_device_t *>(mSensorDevice),
++            sensor_handle,
++            enabled);
++    if (err == OK && enabled && getHalDeviceVersion() == SENSORS_DEVICE_API_VERSION_1_0) {
++        // these drivers only take the period of a running sensor
++        std::lock_guard<std::mutex> lock(mPeriodLock);
++        auto period = mPeriods.find(sensor_handle);
++        if (period != mPeriods.end()) {
++            mSensorDevice->setDelay(
++                    reinterpret_cast<sensors_poll_device_t *>(mSensorDevice),
++                    sensor_handle,
++                    period->second);
++        }
++    }
++    return ResultFromStatus(err);
+ }
+ 
+ Return<void> Sensors::poll(int32_t maxCount, poll_cb _hidl_cb) {
+@@ -235,6 +249,16 @@ Return<Result> Sensors::batch(
+         int32_t sensor_handle,
+         int64_t sampling_period_ns,
+         int64_t max_report_latency_ns) {
++    if (getHalDeviceVersion() == SENSORS_DEVICE_API_VERSION_1_0) {
++        std::lock_guard<std::mutex> lock(mPeriodLock);
++        mPeriods[sensor_handle] = sampling_period_ns;
++        // fails if the sensor is off, then activate() repeats it
++        mSensorDevice->setDelay(
++                reinterpret_cast<sensors_poll_device_t *>(mSensorDevice),
++                sensor_handle,
++                sampling_period_ns);
++        return Result::OK;
++    }
+     return ResultFromStatus(
+             mSensorDevice->batch(
+                 mSensorDevice,
+@@ -245,6 +269,9 @@ Return<Result> Sensors::batch(
+ }
+ 
+ Return<Result> Sensors::flush(int32_t sensor_handle) {
++    if (getHalDeviceVersion() == SENSORS_DEVICE_API_VERSION_1_0) {
++        return Result::INVALID_OPERATION;
++    }
+     return ResultFromStatus(mSensorDevice->flush(mSensorDevice, sensor_handle));
+ }
+ 
+diff --git a/sensors/1.0/default/Sensors.h b/sensors/1.0/default/Sensors.h
+index be00a96..6c9efba 100644
+--- a/sensors/1.0/default/Sensors.h
++++ b/sensors/1.0/default/Sensors.h
+@@ -21,6 +21,7 @@
+ #include <android-base/macros.h>
+ #include <android/hardware/sensors/1.0/ISensors.h>
+ #include <hardware/sensors.h>
++#include <map>
+ #include <mutex>
+ 
+ namespace android {
+@@ -68,6 +69,9 @@ private:
+     sensors_module_t *mSensorModule;
+     sensors_poll_device_1_t *mSensorDevice;
+     std::mutex mPollLock;
++    // only for drivers of version 1.0
++    std::mutex mPeriodLock;
++    std::map<int32_t, int64_t> mPeriods;
+ 
+     int getHalDeviceVersion() const;
+ 

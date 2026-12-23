@@ -1,0 +1,167 @@
+Android 7's libbinder with the message format of Android 11.
+The stock drivers and services keep the libraries they were built for. Their objects have the layout of
+Android 7, so they cannot use the libbinder of LineageOS 18.1, but they have to talk to its services.
+Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.sh.
+
+--- a/libs/binder/IServiceManager.cpp
++++ b/libs/binder/IServiceManager.cpp
+@@ -21,6 +21,7 @@
+ #include <utils/Log.h>
+ #include <binder/IPCThreadState.h>
+ #include <binder/Parcel.h>
++#include <binder/ProcessState.h>
+ #include <utils/String8.h>
+ #include <utils/SystemClock.h>
+ 
+@@ -138,16 +139,8 @@
+ 
+     virtual sp<IBinder> getService(const String16& name) const
+     {
+-        unsigned n;
+-        for (n = 0; n < 5; n++){
+-            if (n > 0) {
+-                ALOGI("Waiting for service %s...", String8(name).string());
+-                sleep(1);
+-            }
+-            sp<IBinder> svc = checkService(name);
+-            if (svc != NULL) return svc;
+-        }
+-        return NULL;
++        // No waiting: some services of the stock system do not exist any more
++        return checkService(name);
+     }
+ 
+     virtual sp<IBinder> checkService( const String16& name) const
+@@ -156,6 +149,7 @@
+         data.writeInterfaceToken(IServiceManager::getInterfaceDescriptor());
+         data.writeString16(name);
+         remote()->transact(CHECK_SERVICE_TRANSACTION, data, &reply);
++        if (reply.readExceptionCode() != 0) return NULL;
+         return reply.readStrongBinder();
+     }
+ 
+@@ -167,7 +161,11 @@
+         data.writeString16(name);
+         data.writeStrongBinder(service);
+         data.writeInt32(allowIsolated ? 1 : 0);
++        data.writeInt32(8);  // default priority in dumpsys
+         status_t err = remote()->transact(ADD_SERVICE_TRANSACTION, data, &reply);
++        // The display driver registers GuiExtService. Its process was surfaceflinger, which had
++        // threads for calls; now it is the composer service, which has none for /dev/binder.
++        ProcessState::self()->startThreadPool();
+         return err == NO_ERROR ? reply.readExceptionCode() : err;
+     }
+ 
+@@ -181,7 +179,7 @@
+             data.writeInterfaceToken(IServiceManager::getInterfaceDescriptor());
+             data.writeInt32(n++);
+             status_t err = remote()->transact(LIST_SERVICES_TRANSACTION, data, &reply);
+-            if (err != NO_ERROR)
++            if (err != NO_ERROR || reply.readExceptionCode() != 0)
+                 break;
+             res.add(reply.readString16());
+         }
+--- a/libs/binder/Parcel.cpp
++++ b/libs/binder/Parcel.cpp
+@@ -233,10 +233,12 @@
+     release_object(proc, obj, who, NULL);
+ }
+ 
++// Android 11 writes the "stability" of an object behind it. 12 is the level of the system itself.
+ inline static status_t finish_flatten_binder(
+-    const sp<IBinder>& /*binder*/, const flat_binder_object& flat, Parcel* out)
++    const sp<IBinder>& binder, const flat_binder_object& flat, Parcel* out)
+ {
+-    return out->writeObject(flat, false);
++    status_t status = out->writeObject(flat, false);
++    return status != NO_ERROR ? status : out->writeInt32(binder != NULL ? 12 : 0);
+ }
+ 
+ status_t flatten_binder(const sp<ProcessState>& /*proc*/,
+@@ -322,9 +324,10 @@
+ 
+ inline static status_t finish_unflatten_binder(
+     BpBinder* /*proxy*/, const flat_binder_object& /*flat*/,
+-    const Parcel& /*in*/)
++    const Parcel& in)
+ {
+-    return NO_ERROR;
++    int32_t stability;
++    return in.readInt32(&stability);
+ }
+ 
+ status_t unflatten_binder(const sp<ProcessState>& proc,
+@@ -634,6 +637,9 @@
+ {
+     writeInt32(IPCThreadState::self()->getStrictModePolicy() |
+                STRICT_MODE_PENALTY_GATHER);
++    // Android 11: work source (none) and the header of the system's libbinder
++    writeInt32(-1);
++    writeInt32(B_PACK_CHARS('S', 'Y', 'S', 'T'));
+     // currently the interface identification token is just its name as a string
+     return writeString16(interface);
+ }
+@@ -660,6 +666,11 @@
+     } else {
+       threadState->setStrictModePolicy(strictPolicy);
+     }
++    readInt32();  // work source
++    if (readInt32() != static_cast<int32_t>(B_PACK_CHARS('S', 'Y', 'S', 'T'))) {
++        ALOGW("**** enforceInterface() got a request in another format");
++        return false;
++    }
+     const String16 str(readString16());
+     if (str == interface) {
+         return true;
+@@ -1077,10 +1088,8 @@
+ status_t Parcel::writeString8(const String8& str)
+ {
+     status_t err = writeInt32(str.bytes());
+-    // only write string if its length is more than zero characters,
+-    // as readString8 will only read if the length field is non-zero.
+-    // this is slightly different from how writeString16 works.
+-    if (str.bytes() > 0 && err == NO_ERROR) {
++    // Android 11 writes and reads the closing zero of an empty string, too
++    if (err == NO_ERROR) {
+         err = write(str.string(), str.bytes()+1);
+     }
+     return err;
+@@ -1967,7 +1976,7 @@
+ {
+     int32_t size = readInt32();
+     // watch for potential int overflow adding 1 for trailing NUL
+-    if (size > 0 && size < INT32_MAX) {
++    if (size >= 0 && size < INT32_MAX) {
+         const char* str = (const char*)readInplace(size+1);
+         if (str) return String8(str, size);
+     }
+--- /dev/null
++++ b/libs/binder/StockCompat.cpp
+@@ -0,0 +1,27 @@
++// Functions that Android 11 no longer has under these names, but that the stock libraries still use. They are in
++// this library because it is the only one of Android 7 that is built from source, and all users link to it.
++#include <dlfcn.h>
++#include <stddef.h>
++#include <stdint.h>
++
++// libgui: an internal function of libEGL, which has C linkage now
++const char* eglQueryStringImplementationANDROID(void* display, int name) {
++    typedef const char* (*Query)(void*, int);
++    static Query query = NULL;
++    if (query == NULL) {
++        void* egl = dlopen("libEGL.so", RTLD_NOW);
++        if (egl != NULL) query = (Query) dlsym(egl, "eglQueryStringImplementationANDROID");
++        if (egl != NULL && query == NULL) query = (Query) dlsym(egl, "eglQueryString");
++    }
++    return query != NULL ? query(display, name) : NULL;
++}
++
++// libmedia: for a debugging command. Android 11 has them for 32-bit programs only, with another version name.
++extern "C" void get_malloc_leak_info(uint8_t** info, size_t* overall_size, size_t* info_size,
++                                     size_t* total_memory, size_t* backtrace_size) {
++    *info = NULL;
++    *overall_size = *info_size = *total_memory = *backtrace_size = 0;
++}
++
++extern "C" void free_malloc_leak_info(uint8_t*) {
++}

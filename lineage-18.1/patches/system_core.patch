@@ -1,0 +1,57 @@
+diff --git a/libvndksupport/linker.cpp b/libvndksupport/linker.cpp
+index 30b9c2e..af6bbc3 100644
+--- a/libvndksupport/linker.cpp
++++ b/libvndksupport/linker.cpp
+@@ -21,6 +21,7 @@
+ #include <android/dlext.h>
+ #include <dlfcn.h>
+ #include <log/log.h>
++#include <string.h>
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
+@@ -49,6 +50,18 @@ static VendorNamespace get_vendor_namespace() {
+     return result;
+ }
+ 
++// Phones without a vendor partition keep the drivers of their stock system together with the libraries of
++// the Android version they were built for in a namespace of their own (see linkerconfig). Everything else
++// that is loaded through this library belongs to the current system.
++static android_namespace_t* get_stock_namespace(const char* name) {
++    static android_namespace_t* const stock = android_get_exported_namespace("stock7");
++    if (stock == nullptr || name == nullptr) return nullptr;
++    for (const char* driver : {".mt67", "libGLES_mali", "libstagefrighthw", "libbt-vendor"}) {
++        if (strstr(name, driver) != nullptr) return stock;
++    }
++    return nullptr;
++}
++
+ int android_is_in_vendor_process() {
+     // Special case init, since when init runs, ld.config.<ver>.txt hasn't been
+     // loaded (sysprop service isn't up for init to know <ver>).
+@@ -63,6 +76,9 @@ int android_is_in_vendor_process() {
+ 
+ void* android_load_sphal_library(const char* name, int flag) {
+     VendorNamespace vendor_namespace = get_vendor_namespace();
++    if (android_namespace_t* stock = get_stock_namespace(name)) {
++        vendor_namespace = VendorNamespace{stock, "stock7"};
++    }
+     if (vendor_namespace.ptr != nullptr) {
+         const android_dlextinfo dlextinfo = {
+                 .flags = ANDROID_DLEXT_USE_NAMESPACE,
+diff --git a/sdcard/sdcard.cpp b/sdcard/sdcard.cpp
+index 622de5b..2b42c8d 100644
+--- a/sdcard/sdcard.cpp
++++ b/sdcard/sdcard.cpp
+@@ -105,9 +105,10 @@ static bool sdcardfs_setup(const std::string& source_path, const std::string& de
+     // Add new options at the end of the vector.
+     std::vector<std::string> new_opts_list;
+     if (multi_user) new_opts_list.push_back("multiuser,");
++    // The kernel of this phone knows this one but not the two below
++    if (unshared_obb) new_opts_list.push_back("unshared_obb,");
+     if (derive_gid) new_opts_list.push_back("derive_gid,");
+     if (default_normal) new_opts_list.push_back("default_normal,");
+-    if (unshared_obb) new_opts_list.push_back("unshared_obb,");
+     // Try several attempts, each time with one less option, to gracefully
+     // handle older kernels that aren't updated yet.
+     for (int i = 0; i <= new_opts_list.size(); ++i) {

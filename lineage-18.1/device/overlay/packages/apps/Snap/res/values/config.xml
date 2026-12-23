@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The MediaTek camera stops the preview for every photo and expects the app to start it again.
+         Without this the picture freezes after a photo and the next one crashes the app. -->
+    <bool name="back_camera_restart_preview_onPictureTaken">true</bool>
+    <bool name="front_camera_restart_preview_onPictureTaken">true</bool>
+    <!-- "zero shutter lag" is a Qualcomm mode -->
+    <string name="pref_camera_zsl_default" translatable="false">off</string>
+    <!-- The hardware reaches only 12 to 13 frames/s in H.264 at 720p, but 30 in MPEG-4. Without this the first
+         video after installing is recorded in H.264, although media_profiles.xml does not allow it. -->
+    <string name="pref_camera_videoencoder_default" translatable="false">m4v</string>
+</resources>

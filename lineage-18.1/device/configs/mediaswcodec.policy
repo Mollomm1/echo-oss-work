@@ -1,0 +1,7 @@
+# System calls that Android 11's software codecs need in addition to their list: they allocate and map their
+# pictures with the stock graphics driver (gralloc and its libraries of Android 7), inside the codec process
+sched_getparam: 1
+sched_getscheduler: 1
+sched_setaffinity: 1
+statfs: 1
+sysinfo: 1

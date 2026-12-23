@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Make a test copy of a boot image that allows adb from this computer before Android is set up.
 
-usage: debug_boot.py <boot.img> <adbkey.pub> <output.img>
+usage: debug_boot.py <boot.img> <adbkey.pub> <output.img> [property=value ...]
 
 Only for `fastboot boot` while bringing the system up. It contains the public key of this computer and
 starts adb on every boot, so do not install or share it. The installed image keeps the usual questions.
+With ro.audio.silent=1 the phone makes no sound at all.
 """
 import gzip
 import hashlib
@@ -39,7 +40,7 @@ def read_cpio(b, want):
 
 
 def main():
-    src, key, dst = sys.argv[1:]
+    src, key, dst, *extra = sys.argv[1:]
     with open(src, 'rb') as f:
         d = f.read()
     with open(key, 'rb') as f:
@@ -53,7 +54,7 @@ def main():
     second = d[r0 + pad(rsz):r0 + pad(rsz) + ssz]
     files = gzip.decompress(ramdisk)
     prop = [x for x in read_cpio(files, 'default.prop').decode().splitlines()
-            if not x.startswith('persist.sys.usb.config=')] + ['persist.sys.usb.config=mtp,adb', '']
+            if not x.startswith('persist.sys.usb.config=')] + ['persist.sys.usb.config=mtp,adb', *extra, '']
     files += b'\0' * (-len(files) % 512)
     files += cpio([('adb_keys', 0o100644, key), ('default.prop', 0o100644, '\n'.join(prop).encode())])
     ramdisk = gzip.compress(files, 6)

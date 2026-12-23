@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Values of the stock system, apart from the CPU: stock only has one placeholder speed -->
+<device name="Android">
+    <item name="none">0</item>
+    <item name="screen.on">200</item>
+    <item name="screen.full">300</item>
+    <item name="bluetooth.active">10</item>
+    <item name="bluetooth.on">0.1</item>
+    <item name="wifi.on">3</item>
+    <item name="wifi.active">200</item>
+    <item name="wifi.scan">100</item>
+    <item name="dsp.audio">100</item>
+    <item name="dsp.video">50</item>
+    <item name="camera.flashlight">0.1</item>
+    <item name="camera.avg">0.1</item>
+    <item name="radio.active">200</item>
+    <item name="radio.scanning">10</item>
+    <item name="gps.on">50</item>
+    <array name="radio.on">
+        <value>2</value>
+        <value>1</value>
+    </array>
+    <item name="modem.controller.idle">0</item>
+    <item name="modem.controller.rx">0</item>
+    <item name="modem.controller.tx">0</item>
+    <item name="modem.controller.voltage">0</item>
+    <item name="battery.capacity">1800</item>
+    <item name="wifi.controller.idle">0</item>
+    <item name="wifi.controller.rx">0</item>
+    <item name="wifi.controller.tx">0</item>
+    <array name="wifi.controller.tx_levels">
+    </array>
+    <item name="wifi.controller.voltage">0</item>
+    <array name="wifi.batchedscan">
+        <value>.2</value>
+        <value>2</value>
+        <value>20</value>
+        <value>200</value>
+        <value>500</value>
+    </array>
+    <!-- One cluster with four cores. Rough estimates for a Cortex-A53 of this size, not measured -->
+    <array name="cpu.clusters.cores">
+        <value>4</value>
+    </array>
+    <array name="cpu.speeds.cluster0">
+        <value>221000</value>
+        <value>364000</value>
+        <value>494000</value>
+        <value>637000</value>
+        <value>793000</value>
+        <value>858000</value>
+        <value>1027000</value>
+        <value>1092000</value>
+    </array>
+    <array name="cpu.active.cluster0">
+        <value>26</value>
+        <value>34</value>
+        <value>42</value>
+        <value>54</value>
+        <value>68</value>
+        <value>74</value>
+        <value>93</value>
+        <value>100</value>
+    </array>
+    <item name="cpu.awake">5</item>
+    <item name="cpu.idle">3</item>
+</device>

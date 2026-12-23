@@ -1,0 +1,8 @@
+# Corrections to stock libraries. scripts/extract_blobs18.py applies them and stops if the old bytes are not in
+# place. file, offset, old bytes, new bytes
+
+# GuiExtPool::alloc() returns -ENOSYS. This service of the display driver lends the video decoder an extra buffer
+# queue. To make it, it asks surfaceflinger in the language of Android 7, gets nothing, and crashed the composer
+# service at the start of every video. The decoder works without it. (mov r0/w0, #-38; return)
+vendor/lib/libgui_ext.so 0xdf00 2de9f04f9fb0 6ff025007047
+vendor/lib64/libgui_ext.so 0x110c0 fc6fbaa9fa6701a9 a0048012c0035fd6

@@ -5,6 +5,7 @@
 /tools/venv/
 /tools/twrp-7.1/
 /tools/lineage-14.1/
+/tools/lineage-18.1/
 /out/
 /kernel-src/
 __pycache__/

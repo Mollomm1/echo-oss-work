@@ -6,6 +6,8 @@ Android 7.0 system, and a few small shims provide what changed between 7.0 and 7
 the one for the Unihertz Jelly Pro (MT6737T) and uses modules of `device/mediatek/common`, both by
 LineageOS-MediaTek.
 
+There is a newer port, LineageOS 18.1: [LINEAGE18.md](LINEAGE18.md).
+
 ## State
 
 First booted and tested on 2026-12-22. This is an early version.
@@ -14,16 +16,16 @@ First booted and tested on 2026-12-22. This is an early version.
 |---|---|
 | Boot, display, touch, brightness, setup wizard | works |
 | Wi-Fi | works |
-| Bluetooth | switches on and finds devices; sound over Bluetooth not tried yet |
-| Speaker, microphone, vibration | work |
-| Cameras (both), torch | work; a photo with flash not judged yet |
+| Bluetooth | works, including sound |
+| Speaker, headset, microphone, vibration | work |
+| Cameras (both), flash, torch | work |
 | Video recording | works, 720p at 30 frames/s in MPEG-4 (see the notes) |
 | Video playback | works, decoded by the hardware |
 | Accelerometer, light sensor | work |
 | Proximity sensor | reports values, not tried with an object |
 | Deep sleep | works |
 | GPS | the receiver answers; indoors it sees no satellites, not tried outdoors yet |
-| Headset, USB OTG, microSD, Wi-Fi hotspot | not tried yet |
+| USB OTG, microSD, Wi-Fi hotspot | not tested |
 | Modem (SIM, calls, mobile data) | not supported, its service stops with an error |
 | Fingerprint reader | no driver |
 | SELinux | **permissive**: violations are logged, not blocked |

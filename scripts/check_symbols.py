@@ -14,7 +14,7 @@ import sys
 from collections import defaultdict
 from functools import lru_cache
 
-ROOT = sys.argv[1].rstrip('/')
+ROOT = sys.argv[1].rstrip('/') if len(sys.argv) > 1 else sys.exit(__doc__)
 SUBDIRS = ('{l}', 'vendor/{l}', '{l}/hw', 'vendor/{l}/hw', 'vendor/{l}/egl', '{l}/egl')
 
 
@@ -129,4 +129,5 @@ def main():
     sys.exit(problems > 0)
 
 
-main()
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,18 @@
+# System calls that the stock video codecs need in addition to Android 11's list: those of the stock policy
+# (/system/etc/seccomp_policy/mediacodec-seccomp.policy in the stock system), and sysinfo, which
+# get_phys_pages() of the new C library uses
+connect: 1
+fcntl64: 1
+fsync: 1
+mlock: 1
+munlock: 1
+pselect6: 1
+recvfrom: 1
+sched_getparam: 1
+sched_getscheduler: 1
+sched_setaffinity: 1
+sendto: 1
+setrlimit: 1
+setsockopt: 1
+socket: 1
+sysinfo: 1

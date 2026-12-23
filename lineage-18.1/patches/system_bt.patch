@@ -1,0 +1,18 @@
+diff --git a/hci/src/hci_packet_parser.cc b/hci/src/hci_packet_parser.cc
+index b1efd44..e2dfb60 100644
+--- a/hci/src/hci_packet_parser.cc
++++ b/hci/src/hci_packet_parser.cc
+@@ -114,7 +114,12 @@ static void parse_read_local_extended_features_response(
+   uint8_t* stream = read_command_complete_header(
+       response, HCI_READ_LOCAL_EXT_FEATURES,
+       2 + sizeof(bt_device_features_t) /* bytes after */);
+-  CHECK(stream != NULL);
++  // MediaTek's MT6735 announces page 2 but refuses to return it. Without it
++  // the features of that page count as not supported.
++  if (stream == NULL) {
++    buffer_allocator->free(response);
++    return;
++  }
+ 
+   STREAM_TO_UINT8(*page_number_ptr, stream);
+   STREAM_TO_UINT8(*max_page_number_ptr, stream);

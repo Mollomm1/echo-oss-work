@@ -16,6 +16,13 @@ behaviour of the stock kernel (LCD panels, FT5436 touchscreen, cameras, flash).
 the installed system and the crash log is saved to `out/logs/`. The build uses
 the Docker image from `docker/` and the GCC 4.9 from the TWRP source tree.
 
+## Android 11
+
+`patches/kernel-3-android-11.patch` adds what LineageOS 18.1 needs: the binder driver of newer kernels with its
+three devices, the USB functions for adb and file transfer, namespaces and network options, two changes of the
+shared storage (`sdcardfs`: file times, `unshared_obb`), and battery values in the units Android expects. The same
+kernel still starts Android 7.
+
 ## Install
 
 `build_test.sh` leaves the image it booted in `out/test-twrp-osskernel.img`.
@@ -40,7 +47,9 @@ names; it also has placeholder I2C addresses (touch, light sensor).
 | Touch, speaker, microphone, Bluetooth, deep sleep | works |
 | Rear camera (Hi-843S, autofocus) and front camera (SP2509), photo and video | works |
 | Flash and torch | works |
-| Headset, GPS, USB OTG, microSD | not tested |
+| Headset | works |
+| GPS | the receiver answers; not tried outdoors |
+| USB OTG, microSD | not tested |
 | Modem (SIM, calls, mobile data) | not supported |
 | Fingerprint reader (Sunwave) | no source found |
 | IR transmitter, touch firmware update | left out |

@@ -1,0 +1,81 @@
+diff --git a/core/Makefile b/core/Makefile
+index 027df58..52a0d75 100644
+--- a/core/Makefile
++++ b/core/Makefile
+@@ -4112,7 +4112,7 @@ endif
+     ifeq ($(TARGET_NO_KERNEL),true)
+       build_ota_package := false
+     endif
+-    ifeq ($(recovery_fstab),)
++    ifeq ($(recovery_fstab)$(TARGET_RECOVERY_FSTAB),)
+       build_ota_package := false
+     endif
+   endif # PRODUCT_BUILD_GENERIC_OTA_PACKAGE
+@@ -4307,6 +4307,10 @@ ifneq ($(INSTALLED_VENDOR_BOOTIMAGE_TARGET),)
+ endif
+ ifeq ($(INSTALLED_RECOVERYIMAGE_TARGET),)
+ 	$(hide) echo "no_recovery=true" >> $@
++ifdef TARGET_RECOVERY_FSTAB
++	@# The installation package needs the list of partitions, also for devices that keep another recovery.
++	$(hide) echo "no_recovery_fstab=BOOT/RAMDISK/$(notdir $(TARGET_RECOVERY_FSTAB))" >> $@
++endif
+ endif
+ ifdef BOARD_INCLUDE_RECOVERY_DTBO
+ 	$(hide) echo "include_recovery_dtbo=true" >> $@
+@@ -4507,6 +4511,7 @@ updater_dep := $(built_ota_tools)
+ endif
+ 
+ $(BUILT_TARGET_FILES_PACKAGE): $(updater_dep)
++$(BUILT_TARGET_FILES_PACKAGE): $(filter $(PRODUCT_OUT)/install/%,$(ALL_DEFAULT_INSTALLED_MODULES))
+ 
+ # If we are using recovery as boot, output recovery files to BOOT/.
+ ifeq ($(BOARD_USES_RECOVERY_AS_BOOT),true)
+@@ -4701,6 +4706,9 @@ ifeq ($(strip $(BOARD_KERNEL_SEPARATED_DT)),true)
+ 	$(hide) $(ACP) $(INSTALLED_DTIMAGE_TARGET) $(zip_root)/$(PRIVATE_RECOVERY_OUT)/dt
+ endif
+ endif # INSTALLED_VENDOR_BOOTIMAGE_TARGET not defined
++else # no recovery image, but the installation package needs its scripts too
++	$(hide) $(call package_files-copy-root, \
++	    $(PRODUCT_OUT)/install,$(zip_root)/INSTALL)
+ endif # INSTALLED_RECOVERYIMAGE_TARGET defined or BOARD_USES_RECOVERY_AS_BOOT is true
+ 	@# Components of the boot image
+ 	$(hide) mkdir -p $(zip_root)/BOOT
+diff --git a/tools/releasetools/common.py b/tools/releasetools/common.py
+index c838938..8ed20b8 100644
+--- a/tools/releasetools/common.py
++++ b/tools/releasetools/common.py
+@@ -953,6 +953,11 @@ def _FindAndLoadRecoveryFstab(info_dict, input_file, read_helper):
+         read_helper, info_dict['fstab_version'], recovery_fstab_path,
+         system_root_image)
+ 
++  if info_dict.get('no_recovery_fstab'):
++    return LoadRecoveryFSTab(
++        read_helper, info_dict['fstab_version'], info_dict['no_recovery_fstab'],
++        system_root_image)
++
+   return None
+ 
+ 
+diff --git a/tools/releasetools/ota_from_target_files.py b/tools/releasetools/ota_from_target_files.py
+index 479a898..f5e25af 100755
+--- a/tools/releasetools/ota_from_target_files.py
++++ b/tools/releasetools/ota_from_target_files.py
+@@ -551,7 +551,7 @@ def HasRecoveryPatch(target_files_zip, info_dict):
+   elif not board_uses_vendorimage:
+     target_files_dir = "SYSTEM/vendor"
+ 
+-  if target_files_dir is None:
++  if target_files_dir is None or info_dict.get("no_recovery") == "true":
+     return True
+ 
+   patch = "%s/recovery-from-boot.p" % target_files_dir
+@@ -1974,7 +1974,8 @@ def GenerateAbOtaPackage(target_file, output_file, source_file=None):
+ def GenerateNonAbOtaPackage(target_file, output_file, source_file=None):
+   """Generates a non-A/B OTA package."""
+   # Sanity check the loaded info dicts first.
+-  if OPTIONS.info_dict.get("no_recovery") == "true":
++  if (OPTIONS.info_dict.get("no_recovery") == "true" and
++      not OPTIONS.info_dict.get("no_recovery_fstab")):
+     raise common.ExternalError(
+         "--- target build has specified no recovery ---")
+ 
