@@ -1,0 +1,18 @@
+#!/bin/sh
+# The charger starts with the limit of a computer's USB port, 500 mA. That is
+# hardly more than the running phone needs. A wall charger may give more; it is
+# recognised by the missing USB host. The current into the battery stays as it is.
+C=/sys/class/power_supply/bq24158-0
+n=0 now=
+while sleep 10; do
+	want=500
+	if [ "$(cat $C/online)" = 1 ]; then
+		case "$(cat /sys/class/udc/*/state)" in
+			configured|addressed|default|suspended) n=0 ;;
+			*) n=$((n+1)); [ $n -ge 3 ] && want=800 ;;
+		esac
+	else
+		n=0
+	fi
+	[ "$want" = "$now" ] || { echo $want > $C/current_limit && now=$want && echo "input limit $want mA"; }
+done

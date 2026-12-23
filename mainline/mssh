@@ -1,0 +1,3 @@
+#!/bin/bash
+# Run a command in Mobian on the phone
+exec ssh -i "$(dirname "$0")/../out/mobian/dev-key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes mobian@172.16.42.1 "$@"

@@ -1,0 +1,22 @@
+# USB connection to a computer: the phone is 172.16.42.1 and gives the computer
+# 172.16.42.2. The start program (initramfs) has set up the link already, and
+# the root file system may come over it: never take it down.
+[Match]
+Name=usb0
+
+[Network]
+Address=172.16.42.1/24
+KeepConfiguration=yes
+ConfigureWithoutCarrier=yes
+IgnoreCarrierLoss=yes
+LinkLocalAddressing=no
+DHCPServer=yes
+
+[DHCPServer]
+PoolOffset=2
+PoolSize=1
+EmitRouter=no
+EmitDNS=no
+
+[Link]
+RequiredForOnline=no

@@ -1,0 +1,8 @@
+# The software centre no longer starts with the session: together with
+# packagekit and fwupd it keeps this slow phone busy for minutes. It still works
+# when opened. Delete this file to get the update notifications back.
+[Desktop Entry]
+Type=Application
+Name=Software
+Exec=/usr/bin/gnome-software --gapplication-service
+Hidden=true

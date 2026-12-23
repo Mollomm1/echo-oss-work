@@ -1,0 +1,10 @@
+[Unit]
+Description=Input current limit of the charger
+ConditionPathExists=/sys/class/power_supply/bq24158-0
+
+[Service]
+ExecStart=/usr/local/sbin/moon-charger
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

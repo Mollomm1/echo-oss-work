@@ -1,0 +1,309 @@
+--- a/src/render.h
++++ b/src/render.h
+@@ -25,6 +25,7 @@
+   float                       alpha;
+   struct wlr_render_pass     *render_pass;
+   enum wlr_scale_filter_mode  tex_filter;
++  GArray                     *queue;
+ } PhocRenderContext;
+ 
+ 
+--- a/src/render.c
++++ b/src/render.c
+@@ -167,47 +167,181 @@
+ }
+ 
+ 
++/* Something to draw. The queue is sorted from bottom to top. */
++typedef struct {
++  /* either of these */
++  struct wlr_surface *surface;
++  PhocBling          *bling;
++
++  struct wlr_box      box;
++  float               alpha;
++  /* The damage that isn't hidden by opaque surfaces further up */
++  pixman_region32_t   damage;
++} PhocRenderItem;
++
++
++static void
++render_item_clear (PhocRenderItem *item)
++{
++  pixman_region32_fini (&item->damage);
++}
++
++
+ static void
+-render_surface_iterator (PhocOutput         *output,
+-                         struct wlr_surface *surface,
+-                         struct wlr_box     *box,
+-                         float               scale,
+-                         void               *data)
++queue_surface_iterator (PhocOutput         *output,
++                        struct wlr_surface *surface,
++                        struct wlr_box     *box,
++                        float               scale,
++                        void               *data)
+ {
+   PhocRenderContext *ctx = data;
+-  struct wlr_output *wlr_output = output->wlr_output;
+-  float alpha = ctx->alpha;
+   const struct wlr_alpha_modifier_surface_v1_state *alpha_modifier_state;
++  PhocRenderItem item = { .surface = surface, .box = *box, .alpha = ctx->alpha };
+ 
+-  struct wlr_texture *texture = wlr_surface_get_texture (surface);
+-  if (!texture)
++  if (!wlr_surface_get_texture (surface))
+     return;
+ 
+-  struct wlr_fbox src_box;
+-  wlr_surface_get_buffer_source_box (surface, &src_box);
+-
+-  struct wlr_box dst_box = *box;
+-  struct wlr_box clip_box = *box;
+-
+-  phoc_utils_scale_box (&dst_box, scale);
+-  phoc_utils_scale_box (&dst_box, wlr_output->scale);
+-  phoc_utils_scale_box (&clip_box, scale);
+-  phoc_utils_scale_box (&clip_box, wlr_output->scale);
++  phoc_utils_scale_box (&item.box, scale);
++  phoc_utils_scale_box (&item.box, output->wlr_output->scale);
+ 
+   alpha_modifier_state = wlr_alpha_modifier_v1_get_surface_state (surface);
+   if (alpha_modifier_state)
+-    alpha *= (float)alpha_modifier_state->multiplier;
++    item.alpha *= (float)alpha_modifier_state->multiplier;
++
++  pixman_region32_init (&item.damage);
++  g_array_append_val (ctx->queue, item);
++}
+ 
+-  render_texture (output,
+-                  texture,
++
++static void
++render_surface (struct wlr_surface *surface, const struct wlr_box *box, PhocRenderContext *ctx)
++{
++  struct wlr_fbox src_box;
++
++  wlr_surface_get_buffer_source_box (surface, &src_box);
++  render_texture (ctx->output,
++                  wlr_surface_get_texture (surface),
+                   &src_box,
+-                  &dst_box,
+-                  &clip_box,
++                  box,
++                  box,
+                   surface->current.transform,
+-                  alpha,
++                  ctx->alpha,
+                   ctx);
+ 
+-  wlr_presentation_surface_scanned_out_on_output (surface, wlr_output);
++  wlr_presentation_surface_scanned_out_on_output (surface, ctx->output->wlr_output);
++}
++
++
++/* Remove the part of `region` that `item` hides. Rounds towards hiding less. */
++static void
++subtract_opaque (pixman_region32_t *region, const PhocRenderItem *item)
++{
++  int n_rects, width, height;
++  const pixman_box32_t *rects;
++  pixman_region32_t hidden;
++
++  if (!item->surface || !G_APPROX_VALUE (item->alpha, 1.0, FLT_EPSILON))
++    return;
++
++  width = item->surface->current.width;
++  height = item->surface->current.height;
++  if (width <= 0 || height <= 0)
++    return;
++
++  pixman_region32_init (&hidden);
++  rects = pixman_region32_rectangles (&item->surface->opaque_region, &n_rects);
++  for (int i = 0; i < n_rects; i++) {
++    const struct wlr_box *box = &item->box;
++    int x1 = 0, y1 = 0, x2 = box->width, y2 = box->height;
++
++    /* When the texture gets scaled, pixels next to an edge inside of the
++     * surface also have a bit of the neighboring, translucent pixels */
++    if (rects[i].x1 > 0)
++      x1 = ((gint64)rects[i].x1 * box->width + width - 1) / width + 1;
++    if (rects[i].y1 > 0)
++      y1 = ((gint64)rects[i].y1 * box->height + height - 1) / height + 1;
++    if (rects[i].x2 < width)
++      x2 = (gint64)rects[i].x2 * box->width / width - 1;
++    if (rects[i].y2 < height)
++      y2 = (gint64)rects[i].y2 * box->height / height - 1;
++
++    if (x2 > x1 && y2 > y1) {
++      pixman_region32_union_rect (&hidden, &hidden,
++                                  box->x + x1, box->y + y1, x2 - x1, y2 - y1);
++    }
++  }
++  pixman_region32_subtract (region, region, &hidden);
++  pixman_region32_fini (&hidden);
++}
++
++
++/*
++ * When everything gets redrawn, tell the GPU that it doesn't need the old
++ * content. Tile based GPUs read it back from memory otherwise, which costs as
++ * much as another fullscreen surface.
++ */
++static gboolean
++clear_output (PhocRenderContext *ctx)
++{
++  struct wlr_output *wlr_output = ctx->output->wlr_output;
++  pixman_box32_t box = { 0 };
++
++  if (!wlr_renderer_is_gles2 (wlr_output->renderer))
++    return FALSE;
++
++  wlr_output_transformed_resolution (wlr_output, &box.x2, &box.y2);
++  if (pixman_region32_contains_rectangle (ctx->damage, &box) != PIXMAN_REGION_IN)
++    return FALSE;
++
++  /* The render pass made the context current and bound the output's buffer */
++  glClearColor (0.0, 0.0, 0.0, 1.0);
++  glClear (GL_COLOR_BUFFER_BIT);
++  return TRUE;
++}
++
++
++/* Draw what was queued, but not what ends up behind something opaque */
++static void
++render_queue (PhocRenderContext *ctx)
++{
++  pixman_region32_t *damage = ctx->damage;
++  struct wlr_output *wlr_output = ctx->output->wlr_output;
++  pixman_region32_t visible;
++
++  pixman_region32_init (&visible);
++  pixman_region32_copy (&visible, damage);
++
++  for (int i = (int)ctx->queue->len - 1; i >= 0; i--) {
++    PhocRenderItem *item = &g_array_index (ctx->queue, PhocRenderItem, i);
++
++    pixman_region32_copy (&item->damage, &visible);
++    subtract_opaque (&visible, item);
++  }
++
++  if (clear_output (ctx)) {
++    /* The background is black already */
++  } else if (pixman_region32_not_empty (&visible)) {
++    phoc_output_transform_damage (ctx->output, &visible);
++    wlr_render_pass_add_rect (ctx->render_pass,
++                              &(struct wlr_render_rect_options){
++                                .box = { .width = wlr_output->width, .height = wlr_output->height },
++                                .color = COLOR_BLACK,
++                                .clip = &visible,
++                              });
++  }
++  pixman_region32_fini (&visible);
++
++  for (guint i = 0; i < ctx->queue->len; i++) {
++    PhocRenderItem *item = &g_array_index (ctx->queue, PhocRenderItem, i);
++
++    ctx->alpha = item->alpha;
++    ctx->damage = &item->damage;
++    if (item->bling)
++      phoc_bling_render (item->bling, ctx);
++    else
++      render_surface (item->surface, &item->box, ctx);
++  }
++  ctx->damage = damage;
+ }
+ 
+ 
+@@ -226,7 +360,10 @@
+   for (GSList *l = blings; l; l = l->next) {
+     PhocBling *bling = PHOC_BLING (l->data);
+ 
+-    phoc_bling_render (bling, ctx);
++    PhocRenderItem item = { .bling = bling, .alpha = ctx->alpha };
++
++    pixman_region32_init (&item.damage);
++    g_array_append_val (ctx->queue, item);
+   }
+ }
+ 
+@@ -243,7 +380,7 @@
+   if (!phoc_view_is_fullscreen (view))
+     render_blings (output, view, ctx);
+ 
+-  phoc_output_view_for_each_surface (output, view, render_surface_iterator, ctx);
++  phoc_output_view_for_each_surface (output, view, queue_surface_iterator, ctx);
+ }
+ 
+ 
+@@ -258,7 +395,7 @@
+     ctx->alpha = phoc_layer_surface_get_alpha (layer_surface);
+     phoc_output_layer_surface_for_each_surface (ctx->output,
+                                                 layer_surface,
+-                                                render_surface_iterator,
++                                                queue_surface_iterator,
+                                                 ctx);
+   }
+ }
+@@ -269,7 +406,7 @@
+ {
+   ctx->alpha = 1.0;
+ 
+-  phoc_output_drag_icons_for_each_surface (ctx->output, input, render_surface_iterator, ctx);
++  phoc_output_drag_icons_for_each_surface (ctx->output, input, queue_surface_iterator, ctx);
+ }
+ 
+ 
+@@ -449,26 +586,16 @@
+   struct wlr_output *wlr_output = output->wlr_output;
+   PhocDesktop *desktop = PHOC_DESKTOP (output->desktop);
+   pixman_region32_t *damage = ctx->damage;
+-  pixman_region32_t transformed_damage;
+ 
+   g_assert (PHOC_IS_RENDERER (self));
+ 
+-  pixman_region32_init (&transformed_damage);
+-
+   if (!pixman_region32_not_empty (damage)) {
+     /* Output isn't damaged but needs buffer swap */
+     goto renderer_end;
+   }
+ 
+-  pixman_region32_copy (&transformed_damage, damage);
+-  phoc_output_transform_damage (output, &transformed_damage);
+-
+-  wlr_render_pass_add_rect (ctx->render_pass,
+-                            &(struct wlr_render_rect_options){
+-                              .box = { .width = wlr_output->width, .height = wlr_output->height },
+-                              .color = COLOR_BLACK,
+-                              .clip = &transformed_damage,
+-                            });
++  ctx->queue = g_array_new (FALSE, FALSE, sizeof (PhocRenderItem));
++  g_array_set_clear_func (ctx->queue, (GDestroyNotify)render_item_clear);
+ 
+   /* If a view is fullscreen on this output, render it */
+   if (output->fullscreen_view != NULL) {
+@@ -485,7 +612,7 @@
+         phoc_xwayland_surface_get_wlr_surface (PHOC_XWAYLAND_SURFACE (view));
+       phoc_output_xwayland_children_for_each_surface (output,
+                                                       xsurface,
+-                                                      render_surface_iterator,
++                                                      queue_surface_iterator,
+                                                       ctx);
+     }
+ #endif
+@@ -513,8 +640,10 @@
+ 
+   render_layer (ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, ctx);
+ 
++  render_queue (ctx);
++  g_clear_pointer (&ctx->queue, g_array_unref);
++
+  renderer_end:
+-  pixman_region32_fini (&transformed_damage);
+   wlr_output_add_software_cursors_to_render_pass (wlr_output, ctx->render_pass, damage);
+ 
+   if (G_UNLIKELY (phoc_server_check_debug_flags (server, PHOC_SERVER_DEBUG_FLAG_TOUCH_POINTS)))

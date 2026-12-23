@@ -1,0 +1,7 @@
+/*
+ * GTK draws with the processor here (see /etc/environment.d/50-moon.conf).
+ * Blurred shadows take more time than everything else in a window together:
+ * without them lists scroll twice as fast. Cards get a thin line in return.
+ */
+switch > slider { box-shadow: none; }
+.card, list.boxed-list { box-shadow: 0 0 0 1px alpha(currentColor, 0.1); }

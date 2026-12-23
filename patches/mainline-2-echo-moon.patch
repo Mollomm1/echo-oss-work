@@ -1,0 +1,3796 @@
+diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
+index d353c67382..54bd57ad88 100644
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -2546,6 +2546,22 @@ endmenu # "Kernel Features"
+ 
+ menu "Boot options"
+ 
++config ARM64_BUILTIN_DTB
++	bool "Use a device tree that is built into the kernel"
++	select GENERIC_BUILTIN_DTB
++	help
++	  Replace the device tree of the bootloader by the one named in
++	  BUILTIN_DTB_NAME. Only the location of the initial ramdisk is taken
++	  from the bootloader, and its command line is added to the one of
++	  the built-in device tree.
++
++	  For devices whose bootloader passes the device tree of another
++	  system, like MediaTek's when it starts an image over fastboot.
++
++config BUILTIN_DTB_NAME
++	string "Name of the device tree, without .dtb"
++	depends on ARM64_BUILTIN_DTB
++
+ config ARM64_ACPI_PARKING_PROTOCOL
+ 	bool "Enable support for the ARM64 ACPI parking protocol"
+ 	depends on ACPI
+diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
+index 002ddae8b0..46a3ca0caf 100644
+--- a/arch/arm64/boot/dts/mediatek/Makefile
++++ b/arch/arm64/boot/dts/mediatek/Makefile
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt2712-evb.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6735p-doogee-x5pro.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt6737m-echo-moon.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6737t-samsung-grandpplte.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6755-evb.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6779-evb.dtb
+diff --git a/arch/arm64/boot/dts/mediatek/mt6735.dtsi b/arch/arm64/boot/dts/mediatek/mt6735.dtsi
+index d9fbf604de..37e8f061e7 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6735.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6735.dtsi
+@@ -24,6 +24,8 @@
+ #include <dt-bindings/reset/mediatek,mt6735-mfgcfg.h>
+ #include <dt-bindings/reset/mediatek,mt6735-mmsys.h>
+ #include <dt-bindings/reset/mediatek,mt6735-pericfg.h>
++#include <dt-bindings/reset/mediatek,mt6735-wdt.h>
++#include <dt-bindings/thermal/thermal.h>
+ 
+ / {
+ 	compatible = "mediatek,mt6735";
+@@ -48,6 +50,9 @@ cpu0: cpu@0 {
+ 			compatible = "arm,cortex-a53";
+ 			reg = <0x0>;
+ 			enable-method = "psci";
++			clocks = <&infracfg CLK_INFRA_CPU_SEL>, <&clk26m>;
++			clock-names = "cpu", "intermediate";
++			#cooling-cells = <2>;
+ 			cpu-release-addr = <0x0 0x40000200>;
+ 		};
+ 
+@@ -56,6 +61,9 @@ cpu1: cpu@1 {
+ 			compatible = "arm,cortex-a53";
+ 			reg = <0x1>;
+ 			enable-method = "psci";
++			clocks = <&infracfg CLK_INFRA_CPU_SEL>, <&clk26m>;
++			clock-names = "cpu", "intermediate";
++			#cooling-cells = <2>;
+ 			cpu-release-addr = <0x0 0x40000200>;
+ 		};
+ 
+@@ -64,6 +72,9 @@ cpu2: cpu@2 {
+ 			compatible = "arm,cortex-a53";
+ 			reg = <0x2>;
+ 			enable-method = "psci";
++			clocks = <&infracfg CLK_INFRA_CPU_SEL>, <&clk26m>;
++			clock-names = "cpu", "intermediate";
++			#cooling-cells = <2>;
+ 			cpu-release-addr = <0x0 0x40000200>;
+ 		};
+ 
+@@ -72,6 +83,9 @@ cpu3: cpu@3 {
+ 			compatible = "arm,cortex-a53";
+ 			reg = <0x3>;
+ 			enable-method = "psci";
++			clocks = <&infracfg CLK_INFRA_CPU_SEL>, <&clk26m>;
++			clock-names = "cpu", "intermediate";
++			#cooling-cells = <2>;
+ 			cpu-release-addr = <0x0 0x40000200>;
+ 		};
+ 	};
+@@ -261,6 +275,17 @@ m4u: iommu@10205000 {
+ 			#iommu-cells = <1>;
+ 		};
+ 
++		efuse: efuse@10206000 {
++			compatible = "mediatek,mt6735-efuse", "mediatek,efuse";
++			reg = <0 0x10206000 0 0x1000>;
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			thermal_calibration: calib@19c {
++				reg = <0x19c 0xc>;
++			};
++		};
++
+ 		apmixedsys: clock-controller@10209000 {
+ 			compatible = "mediatek,mt6735-apmixedsys", "syscon";
+ 			reg = <0 0x10209000 0 0x1000>;
+@@ -432,6 +457,15 @@ gic: interrupt-controller@10220000 {
+ 			interrupt-parent = <&gic>;
+ 		};
+ 
++		auxadc: adc@11001000 {
++			compatible = "mediatek,mt6735-auxadc", "mediatek,mt8173-auxadc";
++			reg = <0 0x11001000 0 0x1000>;
++			clocks = <&pericfg CLK_PERI_AUXADC>;
++			clock-names = "main";
++			#io-channel-cells = <1>;
++			status = "disabled";
++		};
++
+ 		uart0: serial@11002000 {
+ 			compatible = "mediatek,mt6735-uart", "mediatek,mt6577-uart";
+ 			reg = <0 0x11002000 0 0x1000>;
+@@ -472,6 +506,24 @@ uart3: serial@11005000 {
+ 			status = "disabled";
+ 		};
+ 
++		pwm: pwm@11006000 {
++			compatible = "mediatek,mt6735-pwm", "mediatek,mt6795-pwm";
++			reg = <0 0x11006000 0 0x1000>;
++			clocks = <&topckgen CLK_TOP_PWM_SEL>,
++				 <&pericfg CLK_PERI_PWM>,
++				 <&pericfg CLK_PERI_PWM1>,
++				 <&pericfg CLK_PERI_PWM2>,
++				 <&pericfg CLK_PERI_PWM3>,
++				 <&pericfg CLK_PERI_PWM4>,
++				 <&pericfg CLK_PERI_PWM5>,
++				 <&pericfg CLK_PERI_PWM6>,
++				 <&pericfg CLK_PERI_PWM7>;
++			clock-names = "top", "main", "pwm1", "pwm2", "pwm3",
++				      "pwm4", "pwm5", "pwm6", "pwm7";
++			#pwm-cells = <2>;
++			status = "disabled";
++		};
++
+ 		i2c0: i2c@11007000 {
+ 			compatible = "mediatek,mt6735-i2c", "mediatek,mt8173-i2c";
+ 			reg = <0 0x11007000 0 0x70>,
+@@ -549,6 +601,29 @@ disp_pwm: pwm@1100e000 {
+ 			status = "disabled";
+ 		};
+ 
++		btif_tx: btif_tx@11000780 {
++			compatible = "mediatek,btif_tx";
++			reg = <0 0x11000780 0 0x80>;
++			interrupts = <GIC_SPI 111 IRQ_TYPE_LEVEL_LOW>;
++		};
++
++		btif_rx: btif_rx@11000800 {
++			compatible = "mediatek,btif_rx";
++			reg = <0 0x11000800 0 0x80>;
++			interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_LOW>;
++		};
++
++		btif: serial@1100c000 {
++			/* not a plain serial port: used by the Wi-Fi/Bluetooth driver */
++			compatible = "mediatek,mt6735-btif";
++			reg = <0 0x1100c000 0 0x1000>;
++			interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_LOW>;
++			clocks = <&pericfg CLK_PERI_BTIF>, <&pericfg CLK_PERI_APDMA>;
++			clock-names = "main", "apdmac";
++
++			status = "disabled";
++		};
++
+ 		i2c3: i2c@1100f000 {
+ 			compatible = "mediatek,mt6735-i2c", "mediatek,mt8173-i2c";
+ 			reg = <0 0x1100f000 0 0x70>,
+@@ -749,6 +824,39 @@ color: color@1400b000 {
+ 			status = "disabled";
+ 		};
+ 
++		ccorr: ccorr@1400c000 {
++			compatible = "mediatek,mt6735-disp-ccorr", "mediatek,mt8183-disp-ccorr";
++			reg = <0 0x1400c000 0 0x1000>;
++
++			interrupts = <GIC_SPI 198 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&mmsys CLK_MM_DISP_CCORR>;
++
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++		};
++
++		aal: aal@1400d000 {
++			compatible = "mediatek,mt6735-disp-aal", "mediatek,mt8173-disp-aal";
++			reg = <0 0x1400d000 0 0x1000>;
++
++			interrupts = <GIC_SPI 199 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&mmsys CLK_MM_DISP_AAL>;
++
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++		};
++
++		gamma: gamma@1400e000 {
++			compatible = "mediatek,mt6735-disp-gamma", "mediatek,mt8173-disp-gamma";
++			reg = <0 0x1400e000 0 0x1000>;
++
++			interrupts = <GIC_SPI 200 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&mmsys CLK_MM_DISP_GAMMA>;
++
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++		};
++
+ 		dither: dither@1400f000 {
+ 			compatible = "mediatek,mt6735-disp-dither", "mediatek,mt8183-disp-dither";
+ 			reg = <0 0x1400f000 0 0x1000>;
+@@ -900,5 +1008,31 @@ smi_larb3: memory-controller@17001000 {
+ 
+ 			mediatek,smi = <&smi_common>;
+ 		};
++
++		consys: consys@18070000 {
++			compatible = "mediatek,mt6735-consys";
++			reg = <0 0x18070000 0 0x200>,
++			      <0 0x10000000 0 0x1000>;
++			interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>,
++				     <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;
++			clocks = <&infracfg CLK_INFRA_CONNMCU_BUS>;
++			clock-names = "consysbus";
++			power-domains = <&spm MT6735_POWER_DOMAIN_CONN>;
++			resets = <&toprgu MT6735_TOPRGU_CONN_MCU_RST>;
++			reset-names = "connsys";
++			mediatek,pwrap-regmap = <&pwrap>;
++
++			status = "disabled";
++		};
++
++		wifi: wifi@180f0000 {
++			compatible = "mediatek,mt6735-wifi", "mediatek,wifi";
++			reg = <0 0x180f0000 0 0x5c>;
++			interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;
++			clocks = <&pericfg CLK_PERI_APDMA>;
++			clock-names = "wifi-dma";
++
++			status = "disabled";
++		};
+ 	};
+ };
+diff --git a/arch/arm64/boot/dts/mediatek/mt6735m.dtsi b/arch/arm64/boot/dts/mediatek/mt6735m.dtsi
+index a3c89ad694..143cf91580 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6735m.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6735m.dtsi
+@@ -6,6 +6,9 @@
+ 
+ /delete-node/ &disp_rdma0;
+ /delete-node/ &color;
++/delete-node/ &ccorr;
++/delete-node/ &aal;
++/delete-node/ &gamma;
+ /delete-node/ &dither;
+ /delete-node/ &dsi;
+ /delete-node/ &disp_mutex;
+@@ -15,9 +18,106 @@
+ /delete-node/ &smi_larb3;
+ 
+ / {
++	cpu_opp_table: opp-table-cpu {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-221000000 {
++			opp-hz = /bits/ 64 <221000000>;
++			opp-microvolt = <950000>;
++		};
++
++		opp-364000000 {
++			opp-hz = /bits/ 64 <364000000>;
++			opp-microvolt = <1000000>;
++		};
++
++		opp-494000000 {
++			opp-hz = /bits/ 64 <494000000>;
++			opp-microvolt = <1050000>;
++		};
++
++		opp-637000000 {
++			opp-hz = /bits/ 64 <637000000>;
++			opp-microvolt = <1100000>;
++		};
++
++		opp-793000000 {
++			opp-hz = /bits/ 64 <793000000>;
++			opp-microvolt = <1150000>;
++		};
++
++		opp-858000000 {
++			opp-hz = /bits/ 64 <858000000>;
++			opp-microvolt = <1187500>;
++		};
++
++		opp-1027000000 {
++			opp-hz = /bits/ 64 <1027000000>;
++			opp-microvolt = <1218750>;
++		};
++
++		opp-1092000000 {
++			opp-hz = /bits/ 64 <1092000000>;
++			opp-microvolt = <1250000>;
++		};
++	};
++
++	thermal-zones {
++		cpu_thermal: cpu-thermal {
++			polling-delay-passive = <250>;
++			polling-delay = <1000>;
++			thermal-sensors = <&thermal>;
++
++			trips {
++				cpu_passive: cpu-passive {
++					temperature = <80000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
++				cpu_crit: cpu-crit {
++					temperature = <110000>;
++					hysteresis = <2000>;
++					type = "critical";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&cpu_passive>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				};
++			};
++		};
++	};
++
+ 	soc {
++		thermal: thermal@1100b000 {
++			compatible = "mediatek,mt6735m-thermal";
++			reg = <0 0x1100b000 0 0x1000>;
++
++			interrupts = <GIC_SPI 78 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&pericfg CLK_PERI_THERM>, <&pericfg CLK_PERI_AUXADC>;
++			clock-names = "therm", "auxadc";
++
++			resets = <&pericfg MT6735_PERI_RST0_THERM>;
++
++			mediatek,auxadc = <&auxadc>;
++			mediatek,apmixedsys = <&apmixedsys>;
++
++			nvmem-cells = <&thermal_calibration>;
++			nvmem-cell-names = "calibration-data";
++
++			#thermal-sensor-cells = <0>;
++		};
++
+ 		disp_mutex: mutex@14015000 {
+-			compatible = "mediatek,mt6735-disp-mutex";
++			compatible = "mediatek,mt6735m-disp-mutex", "mediatek,mt6735-disp-mutex";
+ 			reg = <0 0x14015000 0 0x1000>;
+ 
+ 			interrupts = <GIC_SPI 186 IRQ_TYPE_LEVEL_LOW>;
+@@ -85,6 +185,39 @@ color: color@1400c000 {
+ 			status = "disabled";
+ 		};
+ 
++		ccorr: ccorr@1400d000 {
++			compatible = "mediatek,mt6735-disp-ccorr", "mediatek,mt8183-disp-ccorr";
++			reg = <0 0x1400d000 0 0x1000>;
++
++			interrupts = <GIC_SPI 199 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&mmsys CLK_MM_DISP_CCORR>;
++
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++		};
++
++		aal: aal@1400e000 {
++			compatible = "mediatek,mt6735-disp-aal", "mediatek,mt8173-disp-aal";
++			reg = <0 0x1400e000 0 0x1000>;
++
++			interrupts = <GIC_SPI 200 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&mmsys CLK_MM_DISP_AAL>;
++
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++		};
++
++		gamma: gamma@1400f000 {
++			compatible = "mediatek,mt6735-disp-gamma", "mediatek,mt8173-disp-gamma";
++			reg = <0 0x1400f000 0 0x1000>;
++
++			interrupts = <GIC_SPI 201 IRQ_TYPE_LEVEL_LOW>;
++
++			clocks = <&mmsys CLK_MM_DISP_GAMMA>;
++
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++		};
++
+ 		dither: dither@14010000 {
+ 			compatible = "mediatek,mt6735-disp-dither", "mediatek,mt8183-disp-dither";
+ 			reg = <0 0x14010000 0 0x1000>;
+@@ -160,3 +293,27 @@ &pwrap {
+ &spm {
+ 	/delete-node/ power-domain@MT6735_POWER_DOMAIN_VEN;
+ };
++
++&cpu0 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu1 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu2 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu3 {
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&mmc0 {
++	compatible = "mediatek,mt6735m-mmc";
++};
++
++&mmc1 {
++	compatible = "mediatek,mt6735m-mmc";
++};
+diff --git a/arch/arm64/boot/dts/mediatek/mt6737m-echo-moon.dts b/arch/arm64/boot/dts/mediatek/mt6737m-echo-moon.dts
+new file mode 100644
+index 0000000000..7e13ee5520
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/mt6737m-echo-moon.dts
+@@ -0,0 +1,494 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++/dts-v1/;
++
++#include "mt6735m.dtsi"
++#include "mt6328.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++#include <dt-bindings/pinctrl/mediatek,mt6735-pinctrl.h>
++
++/ {
++	model = "ECHO Moon";
++	compatible = "echo,moon", "mediatek,mt6735";
++	chassis-type = "handset";
++
++	aliases {
++		mmc0 = &mmc0;
++		mmc1 = &mmc1;
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&disp_pwm 0 500000>;
++		brightness-levels = <0 255>;
++		num-interpolated-steps = <255>;
++		default-brightness-level = <120>;
++	};
++
++	/* the camera flash, at low current and in short pulses as Android does it */
++	led-controller {
++		compatible = "pwm-leds";
++
++		led-torch {
++			function = LED_FUNCTION_TORCH;
++			color = <LED_COLOR_ID_WHITE>;
++			pwms = <&pwm 0 20000>;
++			max-brightness = <16>;
++			max-duty-percent = <25>;
++		};
++	};
++
++	battery: battery {
++		compatible = "simple-battery";
++		device-chemistry = "lithium-ion-polymer";
++		charge-full-design-microamp-hours = <1834000>;
++		voltage-max-design-microvolt = <4350000>;
++		voltage-min-design-microvolt = <3400000>;
++		factory-internal-resistance-micro-ohms = <300000>;
++		ocv-capacity-celsius = <25>;
++		ocv-capacity-table-0 =
++			<4391000 100>, <4367000 98>, <4348000 97>,
++			<4329000 95>, <4310000 93>, <4290000 92>,
++			<4271000 90>, <4252000 89>, <4233000 87>,
++			<4214000 85>, <4196000 84>, <4177000 82>,
++			<4159000 80>, <4141000 79>, <4123000 77>,
++			<4105000 75>, <4088000 74>, <4071000 72>,
++			<4054000 71>, <4037000 69>, <4020000 67>,
++			<4003000 66>, <3986000 64>, <3970000 62>,
++			<3952000 61>, <3935000 59>, <3918000 57>,
++			<3903000 56>, <3890000 54>, <3878000 53>,
++			<3867000 51>, <3857000 49>, <3848000 48>,
++			<3839000 46>, <3831000 44>, <3823000 43>,
++			<3815000 41>, <3808000 39>, <3802000 38>,
++			<3795000 36>, <3789000 35>, <3784000 33>,
++			<3778000 31>, <3773000 30>, <3768000 28>,
++			<3762000 26>, <3757000 25>, <3751000 23>,
++			<3745000 21>, <3739000 20>, <3732000 18>,
++			<3724000 17>, <3714000 15>, <3704000 13>,
++			<3693000 12>, <3684000 10>, <3680000 8>,
++			<3675000 7>, <3665000 5>, <3633000 4>,
++			<3562000 2>, <3441000 0>;
++	};
++
++	/* Positive and negative supply of the panel */
++	lcd_bias: regulator-lcd-bias {
++		compatible = "regulator-fixed";
++		regulator-name = "lcd-bias";
++		gpio = <&pio 60 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <10000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&lcd_bias_default>;
++	};
++
++	chosen {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		/*
++		 * The bootloader cuts the command line of a boot image after 99
++		 * characters, so everything that never changes is in here.
++		 */
++		bootargs = "earlycon=ramoops,0x43fc0000 clk_ignore_unused pd_ignore_unused regulator_ignore_unused fw_devlink.sync_state=timeout panic=10 fbcon=font:TER16x32";
++		stdout-path = "framebuffer0";
++
++		framebuffer0: framebuffer@bf370000 {
++			compatible = "simple-framebuffer";
++			reg = <0 0xbf370000 0 0xc90000>;
++			width = <720>;
++			height = <1280>;
++			stride = <((720 + 16) * 4)>;
++			format = "a8r8g8b8";
++			power-domains = <&spm MT6735_POWER_DOMAIN_DIS>;
++			clocks = <&mmsys CLK_MM_DISP_OVL0>,
++				 <&mmsys CLK_MM_DISP_RDMA0>,
++				 <&mmsys CLK_MM_DISP_COLOR>,
++				 <&mmsys CLK_MM_DISP_DITHER>,
++				 <&mmsys CLK_MM_DSI_ENGINE>,
++				 <&mmsys CLK_MM_DSI_DIGITAL>,
++				 <&mmsys CLK_MM_SMI_COMMON>,
++				 <&mmsys CLK_MM_SMI_LARB0>,
++				 <&pericfg CLK_PERI_DISP_PWM>;
++		};
++	};
++
++	/*
++	 * The bootloader fills this in. It keeps the memory between 0x5e6c0000
++	 * and 0x60000000 (trusted firmware) and the framebuffer for itself.
++	 */
++	memory@40000000 {
++		device_type = "memory";
++		reg = <0 0x40000000 0 0x1e6c0000>,
++		      <0 0x60000000 0 0x20000000>,
++		      <0 0x80000000 0 0x3f370000>;
++	};
++
++	vibrator {
++		compatible = "regulator-haptic";
++		haptic-supply = <&mt6328_vibr_reg>;
++		min-microvolt = <2800000>;
++		max-microvolt = <2800000>;
++	};
++
++	reserved-memory {
++		/* Used by the modem on other devices only */
++		/delete-node/ memory@78000000;
++		/delete-node/ memory@7e000000;
++
++		/* Log of the bootloader */
++		memory@43f00000 {
++			reg = <0 0x43f00000 0 0x10000>;
++			no-map;
++		};
++
++		/* Same layout as in the Android kernel, so each can read the other's log */
++		ramoops@43f10000 {
++			compatible = "ramoops";
++			reg = <0 0x43f10000 0 0xe0000>;
++			record-size = <0x1000>;
++			console-size = <0x10000>;
++			ftrace-size = <0x10000>;
++			pmsg-size = <0x10000>;
++			no-map;
++		};
++
++		memory@43ff0000 {
++			reg = <0 0x43ff0000 0 0x10000>;
++			no-map;
++		};
++
++		/* Shared with the Wi-Fi and Bluetooth processor, 1 MB aligned */
++		consys@bf000000 {
++			compatible = "mediatek,consys-reserve-memory";
++			reg = <0 0xbf000000 0 0x100000>;
++			no-map;
++		};
++
++		memory@bf370000 {
++			reg = <0 0xbf370000 0 0xc90000>;
++			no-map;
++		};
++	};
++
++	soc {
++		keypad@10003000 {
++			compatible = "mediatek,mt6735-keypad", "mediatek,mt6779-keypad";
++			reg = <0 0x10003000 0 0x1000>;
++			interrupts = <GIC_SPI 164 IRQ_TYPE_EDGE_FALLING>;
++			clocks = <&clk32k>;
++			clock-names = "kpd";
++			keypad,num-rows = <1>;
++			keypad,num-columns = <1>;
++			linux,keymap = <MATRIX_KEY(0, 0, KEY_VOLUMEDOWN)>;
++			debounce-delay-ms = <32>;
++		};
++	};
++};
++
++/*
++ * The firmware does not switch the power of the cores in its PSCI calls, the
++ * kernel has to do that.
++ */
++&cpu0 {
++	enable-method = "mediatek,mt6735-smp";
++	proc-supply = <&mt6328_vproc_reg>;
++	/delete-property/ cpu-release-addr;
++};
++
++&cpu1 {
++	enable-method = "mediatek,mt6735-smp";
++	proc-supply = <&mt6328_vproc_reg>;
++	/delete-property/ cpu-release-addr;
++};
++
++&cpu2 {
++	enable-method = "mediatek,mt6735-smp";
++	proc-supply = <&mt6328_vproc_reg>;
++	/delete-property/ cpu-release-addr;
++};
++
++&cpu3 {
++	enable-method = "mediatek,mt6735-smp";
++	proc-supply = <&mt6328_vproc_reg>;
++	/delete-property/ cpu-release-addr;
++};
++
++&color {
++	status = "okay";
++};
++
++&disp_mutex {
++	status = "okay";
++};
++
++&disp_pwm {
++	status = "okay";
++};
++
++&disp_rdma0 {
++	status = "okay";
++	/delete-property/ iommus;
++};
++
++&dither {
++	status = "okay";
++};
++
++&dsi {
++	status = "okay";
++
++	panel@0 {
++		/* The bootloader names the panel in lcm= on the command line */
++		compatible = "echo,moon-guoxian-panel";
++		reg = <0>;
++		reset-gpios = <&pio 146 GPIO_ACTIVE_LOW>;
++		vcc-supply = <&lcd_bias>;
++		iovcc-supply = <&mt6328_vio18_reg>;
++		backlight = <&backlight>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&panel_default>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&dsi0_out>;
++			};
++		};
++	};
++};
++
++&dsi0_out {
++	remote-endpoint = <&panel_in>;
++};
++
++&gpu {
++	status = "okay";
++	mali-supply = <&mt6328_vcore1_reg>;
++};
++
++&i2c1 {
++	status = "okay";
++
++	touchscreen@38 {
++		compatible = "edt,edt-ft5406";
++		reg = <0x38>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&touchscreen_default>;
++		vcc-supply = <&mt6328_vgp1_reg>;
++		reset-gpios = <&pio 62 GPIO_ACTIVE_LOW>;
++		interrupt-parent = <&pio>;
++		interrupts = <10 IRQ_TYPE_EDGE_FALLING>;
++		touchscreen-size-x = <720>;
++		touchscreen-size-y = <1280>;
++	};
++};
++
++&i2c2 {
++	status = "okay";
++
++	light-sensor@23 {
++		compatible = "liteon,ltr559";
++		reg = <0x23>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&light_sensor_default>;
++		interrupt-parent = <&pio>;
++		interrupts = <11 IRQ_TYPE_LEVEL_LOW>;
++		proximity-near-level = <107>;
++	};
++
++	accelerometer@4c {
++		compatible = "mcube,mc3510c";
++		reg = <0x4c>;
++		mount-matrix = "0", "-1", "0",
++			       "1",  "0", "0",
++			       "0",  "0", "1";
++	};
++
++	/* FAN5405, a relative of the BQ24158 with the same registers */
++	charger: charger@6a {
++		compatible = "ti,bq24158";
++		reg = <0x6a>;
++		/* below the limits of the battery until checked with Android's */
++		ti,current-limit = <500>;
++		ti,weak-battery-voltage = <3400>;
++		ti,battery-regulation-voltage = <4200>;
++		ti,charge-current = <670>;
++		ti,termination-current = <120>;
++		ti,resistor-sense = <56>;
++	};
++};
++
++/*
++ * The bootloader's picture is still being read from physical addresses when the
++ * IOMMU starts, so the display goes without and uses contiguous memory.
++ */
++&m4u {
++	status = "disabled";
++};
++
++&mipi_tx {
++	status = "okay";
++};
++
++/* Slow and safe until the fast modes are tested */
++&mmc0 {
++	status = "okay";
++
++	vmmc-supply = <&mt6328_vemc33_reg>;
++	vqmmc-supply = <&mt6328_vio18_reg>;
++
++	bus-width = <8>;
++	max-frequency = <200000000>;
++	cap-mmc-highspeed;
++	mmc-hs200-1_8v;
++	no-sd;
++	no-sdio;
++	non-removable;
++};
++
++/* as strong as in Android */
++&mmc0_pins_uhs {
++	pins-cmd-clk-dat-rst {
++		drive-strength = <6>;
++	};
++};
++
++&mmc1 {
++	vmmc-supply = <&mt6328_vmch_reg>;
++	vqmmc-supply = <&mt6328_vmc_reg>;
++
++	bus-width = <4>;
++	max-frequency = <50000000>;
++	cap-sd-highspeed;
++	no-mmc;
++	no-sdio;
++	cd-gpios = <&pio 5 GPIO_ACTIVE_LOW>;
++};
++
++&mt6328 {
++	battery {
++		compatible = "mediatek,mt6328-battery";
++		monitored-battery = <&battery>;
++		power-supplies = <&charger>;
++		shunt-resistor-micro-ohms = <10000>;
++	};
++};
++
++&mt6328_home {
++	linux,keycodes = <KEY_VOLUMEUP>;
++};
++
++&mt6328_keys {
++	status = "okay";
++};
++
++&mt6328_rtc {
++	status = "okay";
++	/* Bits the bootloader looks at */
++	mode-bootloader = <0x2000>;
++	mode-recovery = <0x0010>;
++};
++
++&btif {
++	status = "okay";
++};
++
++&consys {
++	vcn18-supply = <&mt6328_vcn18_reg>;
++	vcn28-supply = <&mt6328_vcn28_reg>;
++	vcn33_bt-supply = <&mt6328_vcn33_bt_reg>;
++	vcn33_wifi-supply = <&mt6328_vcn33_wifi_reg>;
++	status = "okay";
++};
++
++&wifi {
++	status = "okay";
++};
++
++/* The eMMC runs at 3.0 V in the stock system */
++&mt6328_vemc33_reg {
++	regulator-min-microvolt = <3000000>;
++	regulator-max-microvolt = <3000000>;
++	regulator-always-on;
++};
++
++&mt6328_vibr_reg {
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <2800000>;
++};
++
++&ovl {
++	status = "okay";
++	/delete-property/ iommus;
++};
++
++&pio {
++	lcd_bias_default: lcd-bias-default-pins {
++		pins-enable {
++			pinmux = <PINMUX_GPIO60__FUNC_GPIO60>;
++		};
++	};
++
++	panel_default: panel-default-pins {
++		pins-reset {
++			pinmux = <PINMUX_GPIO146__FUNC_GPIO146>;
++		};
++	};
++
++	/* high selects the full current of the flash */
++	flash-current-hog {
++		gpio-hog;
++		gpios = <55 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "flash-full-current";
++	};
++
++	torch_default: torch-default-pins {
++		pins-pwm {
++			pinmux = <PINMUX_GPIO44__FUNC_PWM0>;
++		};
++	};
++
++	light_sensor_default: light-sensor-default-pins {
++		pins-eint {
++			pinmux = <PINMUX_GPIO11__FUNC_GPIO11>;
++			bias-pull-up;
++		};
++	};
++
++	touchscreen_default: touchscreen-default-pins {
++		pins-reset {
++			pinmux = <PINMUX_GPIO62__FUNC_GPIO62>;
++		};
++
++		pins-eint {
++			pinmux = <PINMUX_GPIO10__FUNC_GPIO10>;
++		};
++	};
++};
++
++&pwm {
++	pinctrl-names = "default";
++	pinctrl-0 = <&torch_default>;
++	status = "okay";
++};
++
++&pwrap {
++	status = "okay";
++};
++
++&usb2 {
++	dr_mode = "peripheral";
++	status = "okay";
++
++	connector {
++		compatible = "usb-b-connector";
++		type = "micro";
++	};
++};
++
++&usb2phy {
++	status = "okay";
++};
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index ea66339435..da44e926bf 100644
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -57,6 +57,7 @@ obj-$(CONFIG_PCI)			+= pci.o
+ obj-$(CONFIG_ARMV8_DEPRECATED)		+= armv8_deprecated.o
+ obj-$(CONFIG_ACPI)			+= acpi.o
+ obj-$(CONFIG_ACPI_NUMA)			+= acpi_numa.o
++obj-$(CONFIG_ARCH_MEDIATEK)		+= smp_mt6735.o
+ obj-$(CONFIG_ARM64_ACPI_PARKING_PROTOCOL)	+= acpi_parking_protocol.o
+ obj-$(CONFIG_PARAVIRT)			+= paravirt.o
+ obj-$(CONFIG_RANDOMIZE_BASE)		+= kaslr.o
+diff --git a/arch/arm64/kernel/cpu_ops.c b/arch/arm64/kernel/cpu_ops.c
+index e133011f64..1a3080346c 100644
+--- a/arch/arm64/kernel/cpu_ops.c
++++ b/arch/arm64/kernel/cpu_ops.c
+@@ -19,12 +19,18 @@ extern const struct cpu_operations smp_spin_table_ops;
+ extern const struct cpu_operations acpi_parking_protocol_ops;
+ #endif
+ extern const struct cpu_operations cpu_psci_ops;
++#ifdef CONFIG_ARCH_MEDIATEK
++extern const struct cpu_operations smp_mt6735_ops;
++#endif
+ 
+ static const struct cpu_operations *cpu_ops[NR_CPUS] __ro_after_init;
+ 
+ static const struct cpu_operations *const dt_supported_cpu_ops[] __initconst = {
+ 	&smp_spin_table_ops,
+ 	&cpu_psci_ops,
++#ifdef CONFIG_ARCH_MEDIATEK
++	&smp_mt6735_ops,
++#endif
+ 	NULL,
+ };
+ 
+diff --git a/arch/arm64/kernel/head.S b/arch/arm64/kernel/head.S
+index 87a822e5c4..342886aea4 100644
+--- a/arch/arm64/kernel/head.S
++++ b/arch/arm64/kernel/head.S
+@@ -82,7 +82,24 @@
+ 	 *  x20        primary_entry() .. __primary_switch()    CPU boot mode
+ 	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
+ 	 */
++	/* ECHO-DEBUG: leave a sign of life in the pstore console zone */
++	.macro	echo_mark, n
++	mov	x9, #0x0000
++	movk	x9, #0x43fc, lsl #16
++	mov	w10, #0x4244
++	movk	w10, #0x4347, lsl #16
++	str	w10, [x9]
++	mov	w10, #4 * (\n)
++	str	w10, [x9, #4]
++	str	w10, [x9, #8]
++	mov	w10, #0x4b4d
++	movk	w10, #0x0a30 + (\n), lsl #16
++	str	w10, [x9, #8 + 4 * (\n)]
++	dsb	sy
++	.endm
++
+ SYM_CODE_START(primary_entry)
++	echo_mark 1
+ 	bl	record_mmu_state
+ 	bl	preserve_boot_args
+ 
+@@ -117,8 +134,10 @@ SYM_CODE_START(primary_entry)
+ 	blr	x2
+ 
+ 1:	mov	x0, x19
++	echo_mark 2
+ 	bl	init_kernel_el			// w0=cpu_boot_mode
+ 	mov	x20, x0
++	echo_mark 3
+ 
+ 	/*
+ 	 * The following calls CPU setup code, see arch/arm64/mm/proc.S for
+@@ -127,6 +146,9 @@ SYM_CODE_START(primary_entry)
+ 	 * the TCR will have been set.
+ 	 */
+ 	bl	__cpu_setup			// initialise processor
++	mov	x11, x0
++	echo_mark 4
++	mov	x0, x11
+ 	b	__primary_switch
+ SYM_CODE_END(primary_entry)
+ 
+diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
+index 29c6100f0c..6d04b39c0e 100644
+--- a/arch/arm64/kernel/setup.c
++++ b/arch/arm64/kernel/setup.c
+@@ -26,6 +26,7 @@
+ #include <linux/panic_notifier.h>
+ #include <linux/proc_fs.h>
+ #include <linux/memblock.h>
++#include <linux/libfdt.h>
+ #include <linux/of_fdt.h>
+ #include <linux/efi.h>
+ #include <linux/psci.h>
+@@ -167,6 +168,70 @@ static void __init smp_build_mpidr_hash(void)
+ 		pr_warn("Large number of MPIDR hash buckets detected\n");
+ }
+ 
++#ifdef CONFIG_ARM64_BUILTIN_DTB
++/* In use until the end, of_node names and values point into it */
++static u8 builtin_fdt[SZ_128K] __aligned(8);
++
++static void __init copy_chosen_prop(const void *from, int from_node, int to_node,
++				    const char *name)
++{
++	int len;
++	const void *val = fdt_getprop(from, from_node, name, &len);
++
++	if (val && fdt_setprop(builtin_fdt, to_node, name, val, len))
++		pr_err("cannot set %s in the built-in device tree\n", name);
++}
++
++/* The bootloader's arguments come last, so they win over the built-in ones */
++static void __init join_bootargs(const void *from, int from_node, int to_node)
++{
++	static char args[COMMAND_LINE_SIZE] __initdata;
++	const char *own = fdt_getprop(builtin_fdt, to_node, "bootargs", NULL);
++	const char *boot = fdt_getprop(from, from_node, "bootargs", NULL);
++
++	snprintf(args, sizeof(args), "%s %s", own ?: "", boot ?: "");
++	if (fdt_setprop_string(builtin_fdt, to_node, "bootargs", args))
++		pr_err("cannot set bootargs in the built-in device tree\n");
++}
++
++static phys_addr_t __init use_builtin_fdt(phys_addr_t dt_phys)
++{
++	int size = 0, from_node = -1, to_node;
++	void *from;
++
++	/* The fixmap slot of the device tree stays free for the built-in one */
++	from = early_memremap(dt_phys, sizeof(struct fdt_header));
++	if (from && fdt_magic(from) == FDT_MAGIC)
++		size = fdt_totalsize(from);
++	if (from)
++		early_memunmap(from, sizeof(struct fdt_header));
++	from = size ? early_memremap(dt_phys, size) : NULL;
++
++	if (fdt_open_into(__dtb_start, builtin_fdt, sizeof(builtin_fdt))) {
++		pr_err("the built-in device tree is not usable\n");
++		return dt_phys;
++	}
++
++	if (from)
++		from_node = fdt_path_offset(from, "/chosen");
++	to_node = fdt_path_offset(builtin_fdt, "/chosen");
++	if (from_node >= 0 && to_node >= 0) {
++		join_bootargs(from, from_node, to_node);
++		copy_chosen_prop(from, from_node, to_node, "linux,initrd-start");
++		copy_chosen_prop(from, from_node, to_node, "linux,initrd-end");
++	}
++	if (from)
++		early_memunmap(from, size);
++
++	return __pa_symbol(builtin_fdt);
++}
++#else
++static phys_addr_t __init use_builtin_fdt(phys_addr_t dt_phys)
++{
++	return dt_phys;
++}
++#endif
++
+ static void __init setup_machine_fdt(phys_addr_t dt_phys)
+ {
+ 	int size = 0;
+@@ -289,7 +354,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
+ 	early_fixmap_init();
+ 	early_ioremap_init();
+ 
+-	setup_machine_fdt(__fdt_pointer);
++	setup_machine_fdt(use_builtin_fdt(__fdt_pointer));
+ 
+ 	/*
+ 	 * Initialise the static keys early as they may be enabled by the
+diff --git a/arch/arm64/kernel/smp_mt6735.c b/arch/arm64/kernel/smp_mt6735.c
+new file mode 100644
+index 0000000000..cfdfa50408
+--- /dev/null
++++ b/arch/arm64/kernel/smp_mt6735.c
+@@ -0,0 +1,194 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * CPU bringup for MediaTek MT6735 and its variants
++ *
++ * The firmware of these SoCs implements PSCI 0.1, but its CPU_ON only sets the
++ * entry point: the kernel has to switch the power domain of the core itself,
++ * after the call when a core starts and once the core sleeps when it stops.
++ *
++ * The power sequence follows the one in MediaTek's 3.18 kernel.
++ */
++
++#include <linux/bits.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/smp.h>
++
++#include <asm/cpu_ops.h>
++#include <asm/smp_plat.h>
++
++#define SPM_POWERON_CONFIG_SET		0x000
++#define  SPM_PROJECT_CODE		(0xb16 << 16)
++#define  SPM_REGWR_EN			BIT(0)
++#define SPM_CPU_PWR_CON(cpu)		(0x218 + 4 * ((cpu) - 1))
++#define  PWR_RST_B			BIT(0)
++#define  PWR_ISO			BIT(1)
++#define  PWR_ON				BIT(2)
++#define  PWR_ON_2ND			BIT(3)
++#define  PWR_CLK_DIS			BIT(4)
++#define  SRAM_CKISO			BIT(5)
++#define  SRAM_ISOINT_B			BIT(6)
++#define SPM_CPU_L1_PDN(cpu)		(0x264 + 8 * ((cpu) - 1))
++#define  L1_PDN				BIT(0)
++#define  L1_PDN_ACK			BIT(8)
++#define SPM_PWR_STATUS			0x60c
++#define SPM_PWR_STATUS_2ND		0x610
++#define  SPM_PWR_STATUS_CPU(cpu)	BIT(13 - (cpu))
++#define SPM_SLEEP_TIMER_STA		0x720
++#define  SPM_CPU_STANDBYWFI(cpu)	BIT(16 + (cpu))
++
++#define SPM_TIMEOUT_US			100000
++
++extern const struct cpu_operations cpu_psci_ops;
++
++static void __iomem *spm_base;
++
++static void spm_update(u32 reg, u32 clear, u32 set)
++{
++	writel((readl(spm_base + reg) & ~clear) | set, spm_base + reg);
++}
++
++static int mt6735_cpu_power_on(unsigned int core)
++{
++	u32 con = SPM_CPU_PWR_CON(core), sta = SPM_PWR_STATUS_CPU(core), val;
++	int ret;
++
++	writel(SPM_PROJECT_CODE | SPM_REGWR_EN, spm_base + SPM_POWERON_CONFIG_SET);
++
++	spm_update(con, 0, PWR_ON);
++	udelay(1);
++	spm_update(con, 0, PWR_ON_2ND);
++	ret = readl_poll_timeout_atomic(spm_base + SPM_PWR_STATUS, val, val & sta,
++					1, SPM_TIMEOUT_US);
++	if (!ret)
++		ret = readl_poll_timeout_atomic(spm_base + SPM_PWR_STATUS_2ND, val,
++						val & sta, 1, SPM_TIMEOUT_US);
++	if (ret)
++		return ret;
++
++	spm_update(con, PWR_ISO, 0);
++	spm_update(SPM_CPU_L1_PDN(core), L1_PDN, 0);
++	ret = readl_poll_timeout_atomic(spm_base + SPM_CPU_L1_PDN(core), val,
++					!(val & L1_PDN_ACK), 1, SPM_TIMEOUT_US);
++	if (ret)
++		return ret;
++
++	udelay(1);
++	spm_update(con, 0, SRAM_ISOINT_B);
++	spm_update(con, SRAM_CKISO, 0);
++	spm_update(con, PWR_CLK_DIS, 0);
++	spm_update(con, 0, PWR_RST_B);
++
++	return 0;
++}
++
++static int __init mt6735_cpu_init(unsigned int cpu)
++{
++	return 0;
++}
++
++static int __init mt6735_cpu_prepare(unsigned int cpu)
++{
++	struct device_node *np;
++
++	if (!spm_base) {
++		np = of_find_compatible_node(NULL, NULL, "mediatek,mt6735-scpsys");
++		spm_base = of_iomap(np, 0);
++		of_node_put(np);
++		if (!spm_base) {
++			pr_err("CPU%u: cannot map the power controller\n", cpu);
++			return -ENODEV;
++		}
++	}
++
++	return cpu_psci_ops.cpu_prepare(cpu);
++}
++
++static int mt6735_cpu_boot(unsigned int cpu)
++{
++	unsigned int core = MPIDR_AFFINITY_LEVEL(cpu_logical_map(cpu), 0);
++	int ret;
++
++	ret = cpu_psci_ops.cpu_boot(cpu);
++	if (ret)
++		return ret;
++
++	/* The boot core is always powered */
++	if (!core)
++		return 0;
++
++	ret = mt6735_cpu_power_on(core);
++	if (ret)
++		pr_err("CPU%u: failed to switch the power on\n", cpu);
++
++	return ret;
++}
++
++#ifdef CONFIG_HOTPLUG_CPU
++static bool mt6735_cpu_can_disable(unsigned int cpu)
++{
++	return MPIDR_AFFINITY_LEVEL(cpu_logical_map(cpu), 0) != 0;
++}
++
++static int mt6735_cpu_disable(unsigned int cpu)
++{
++	return cpu_psci_ops.cpu_disable(cpu);
++}
++
++static void mt6735_cpu_die(unsigned int cpu)
++{
++	cpu_psci_ops.cpu_die(cpu);
++}
++
++static int mt6735_cpu_kill(unsigned int cpu)
++{
++	unsigned int core = MPIDR_AFFINITY_LEVEL(cpu_logical_map(cpu), 0);
++	u32 con = SPM_CPU_PWR_CON(core), sta = SPM_PWR_STATUS_CPU(core), val;
++	int ret;
++
++	writel(SPM_PROJECT_CODE | SPM_REGWR_EN, spm_base + SPM_POWERON_CONFIG_SET);
++
++	/* PSCI 0.1 cannot tell when the core is down, the power controller can */
++	ret = readl_poll_timeout(spm_base + SPM_SLEEP_TIMER_STA, val,
++				 val & SPM_CPU_STANDBYWFI(core), 10, SPM_TIMEOUT_US);
++	if (ret)
++		return ret;
++
++	spm_update(con, 0, PWR_ISO);
++	spm_update(con, 0, SRAM_CKISO);
++	spm_update(con, SRAM_ISOINT_B, 0);
++	spm_update(SPM_CPU_L1_PDN(core), 0, L1_PDN);
++	ret = readl_poll_timeout(spm_base + SPM_CPU_L1_PDN(core), val,
++				 val & L1_PDN_ACK, 1, SPM_TIMEOUT_US);
++	if (ret)
++		return ret;
++
++	spm_update(con, PWR_RST_B, 0);
++	spm_update(con, 0, PWR_CLK_DIS);
++	spm_update(con, PWR_ON, 0);
++	spm_update(con, PWR_ON_2ND, 0);
++	ret = readl_poll_timeout(spm_base + SPM_PWR_STATUS, val, !(val & sta),
++				 1, SPM_TIMEOUT_US);
++	if (ret)
++		return ret;
++
++	return readl_poll_timeout(spm_base + SPM_PWR_STATUS_2ND, val, !(val & sta),
++				  1, SPM_TIMEOUT_US);
++}
++#endif
++
++const struct cpu_operations smp_mt6735_ops = {
++	.name		= "mediatek,mt6735-smp",
++	.cpu_init	= mt6735_cpu_init,
++	.cpu_prepare	= mt6735_cpu_prepare,
++	.cpu_boot	= mt6735_cpu_boot,
++#ifdef CONFIG_HOTPLUG_CPU
++	.cpu_can_disable = mt6735_cpu_can_disable,
++	.cpu_disable	= mt6735_cpu_disable,
++	.cpu_die	= mt6735_cpu_die,
++	.cpu_kill	= mt6735_cpu_kill,
++#endif
++};
+diff --git a/drivers/clk/mediatek/clk-mt6735-apmixedsys.c b/drivers/clk/mediatek/clk-mt6735-apmixedsys.c
+index b6eb6a581c..615b6f3f67 100644
+--- a/drivers/clk/mediatek/clk-mt6735-apmixedsys.c
++++ b/drivers/clk/mediatek/clk-mt6735-apmixedsys.c
+@@ -44,6 +44,9 @@
+ 
+ #define CON0_RST_BAR		BIT(24)
+ 
++/* Without a limit every new rate would become 0 */
++#define MT6735_PLL_FMAX		(3000UL * MHZ)
++
+ #define PLL(_id, _name, _reg, _pwr_reg, _en_mask, _rst_bar_mask,	\
+ 	    _pd_reg, _pd_shift, _tuner_reg, _tuner_en_reg,		\
+ 	    _tuner_en_bit, _pcw_reg, _pcwbits, _flags) {		\
+@@ -62,6 +65,7 @@
+ 		.pcw_reg = _pcw_reg,					\
+ 		.pcw_chg_reg = _pcw_reg,				\
+ 		.pcwbits = _pcwbits,					\
++		.fmax = MT6735_PLL_FMAX,				\
+ 		.flags = _flags,					\
+ 	}
+ 
+diff --git a/drivers/clk/mediatek/clk-mt6735-infracfg.c b/drivers/clk/mediatek/clk-mt6735-infracfg.c
+index c1171f903c..1fe928d3b1 100644
+--- a/drivers/clk/mediatek/clk-mt6735-infracfg.c
++++ b/drivers/clk/mediatek/clk-mt6735-infracfg.c
+@@ -12,6 +12,7 @@
+ #include <dt-bindings/clock/mediatek,mt6735-infracfg.h>
+ #include <dt-bindings/reset/mediatek,mt6735-infracfg.h>
+ 
++#define INFRA_TOPCKMUXSEL		0x00
+ #define INFRA_RST0			0x30
+ #define INFRA_GLOBALCON_PDN0		0x40
+ #define INFRA_PDN1			0x44
+@@ -46,6 +47,19 @@ static const struct mtk_gate infracfg_gates[] = {
+ 	GATE_MTK(CLK_INFRA_PMIC_WRAP, "pmicwrap", "axi_sel", &infra_cg_regs, 23, &mtk_clk_gate_ops_setclr)
+ };
+ 
++static const char * const cpu_sel_parents[] = {
++	"clk26m",
++	"armpll",
++	"mainpll"
++};
++
++static const struct mtk_composite infracfg_muxes[] = {
++	MUX_FLAGS(CLK_INFRA_CPU_SEL, "cpu_sel", cpu_sel_parents, INFRA_TOPCKMUXSEL, 2, 2,
++		  CLK_IS_CRITICAL | CLK_SET_RATE_NO_REPARENT)
++};
++
++static DEFINE_SPINLOCK(infracfg_lock);
++
+ static u16 infracfg_rst_bank_ofs[] = { INFRA_RST0 };
+ 
+ static u16 infracfg_rst_idx_map[] = {
+@@ -82,6 +96,9 @@ static const struct mtk_clk_rst_desc infracfg_resets = {
+ static const struct mtk_clk_desc infracfg_clks = {
+ 	.clks = infracfg_gates,
+ 	.num_clks = ARRAY_SIZE(infracfg_gates),
++	.composite_clks = infracfg_muxes,
++	.num_composite_clks = ARRAY_SIZE(infracfg_muxes),
++	.clk_lock = &infracfg_lock,
+ 
+ 	.rst_desc = &infracfg_resets
+ };
+diff --git a/drivers/clk/mediatek/clk-mt6735-mmsys.c b/drivers/clk/mediatek/clk-mt6735-mmsys.c
+index 6b355f5389..0a1168889f 100644
+--- a/drivers/clk/mediatek/clk-mt6735-mmsys.c
++++ b/drivers/clk/mediatek/clk-mt6735-mmsys.c
+@@ -31,8 +31,11 @@ static struct mtk_gate_regs mmsys_cg_regs1 = {
+ };
+ 
+ static const struct mtk_gate mmsys_gates[] = {
+-	GATE_MTK(CLK_MM_SMI_COMMON, "smi_common", "mm_sel", &mmsys_cg_regs0, 0, &mtk_clk_gate_ops_setclr),
+-	GATE_MTK(CLK_MM_SMI_LARB0, "smi_larb0", "mm_sel", &mmsys_cg_regs0, 1, &mtk_clk_gate_ops_setclr),
++	/* The display reads its pixels through these two, with or without the IOMMU */
++	GATE_MTK_FLAGS(CLK_MM_SMI_COMMON, "smi_common", "mm_sel", &mmsys_cg_regs0, 0,
++		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
++	GATE_MTK_FLAGS(CLK_MM_SMI_LARB0, "smi_larb0", "mm_sel", &mmsys_cg_regs0, 1,
++		       &mtk_clk_gate_ops_setclr, CLK_IS_CRITICAL),
+ 	GATE_MTK(CLK_MM_CAM_MDP, "cam_mdp", "mm_sel", &mmsys_cg_regs0, 2, &mtk_clk_gate_ops_setclr),
+ 	GATE_MTK(CLK_MM_MDP_RDMA, "mdp_rdma", "mm_sel", &mmsys_cg_regs0, 3, &mtk_clk_gate_ops_setclr),
+ 	GATE_MTK(CLK_MM_MDP_RSZ0, "mdp_rsz0", "mm_sel", &mmsys_cg_regs0, 4, &mtk_clk_gate_ops_setclr),
+diff --git a/drivers/cpufreq/cpufreq-dt-platdev.c b/drivers/cpufreq/cpufreq-dt-platdev.c
+index 371ca1fe90..078be456e5 100644
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -134,6 +134,7 @@ static const struct of_device_id blocklist[] __initconst = {
+ 
+ 	{ .compatible = "mediatek,mt2701", },
+ 	{ .compatible = "mediatek,mt2712", },
++	{ .compatible = "mediatek,mt6735", },
+ 	{ .compatible = "mediatek,mt7622", },
+ 	{ .compatible = "mediatek,mt7623", },
+ 	{ .compatible = "mediatek,mt8167", },
+diff --git a/drivers/cpufreq/mediatek-cpufreq.c b/drivers/cpufreq/mediatek-cpufreq.c
+index 052ca7cd2f..b6ef7cbac2 100644
+--- a/drivers/cpufreq/mediatek-cpufreq.c
++++ b/drivers/cpufreq/mediatek-cpufreq.c
+@@ -691,6 +691,16 @@ static const struct mtk_cpufreq_platform_data mt2701_platform_data = {
+ 	.ccifreq_supported = false,
+ };
+ 
++/* The PMIC (MT6328) makes Vsram follow Vproc, so that only Vproc is set here */
++static const struct mtk_cpufreq_platform_data mt6735_platform_data = {
++	.min_volt_shift = 100000,
++	.max_volt_shift = 200000,
++	.proc_max_volt = 1250000,
++	.sram_min_volt = 0,
++	.sram_max_volt = 1312500,
++	.ccifreq_supported = false,
++};
++
+ static const struct mtk_cpufreq_platform_data mt7622_platform_data = {
+ 	.min_volt_shift = 100000,
+ 	.max_volt_shift = 200000,
+@@ -747,6 +757,7 @@ static const struct mtk_cpufreq_platform_data mt8516_platform_data = {
+ static const struct of_device_id mtk_cpufreq_machines[] __initconst __maybe_unused = {
+ 	{ .compatible = "mediatek,mt2701", .data = &mt2701_platform_data },
+ 	{ .compatible = "mediatek,mt2712", .data = &mt2701_platform_data },
++	{ .compatible = "mediatek,mt6735", .data = &mt6735_platform_data },
+ 	{ .compatible = "mediatek,mt7622", .data = &mt7622_platform_data },
+ 	{ .compatible = "mediatek,mt7623", .data = &mt7623_platform_data },
+ 	{ .compatible = "mediatek,mt7988a", .data = &mt7988_platform_data },
+diff --git a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+index 693f480f77..ebf9f1b9a9 100644
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -75,6 +75,9 @@ static const unsigned int mt2701_mtk_ddp_ext[] = {
+ static const unsigned int mt6735_mtk_ddp_main[] = {
+ 	DDP_COMPONENT_OVL0,
+ 	DDP_COMPONENT_COLOR0,
++	DDP_COMPONENT_CCORR,
++	DDP_COMPONENT_AAL0,
++	DDP_COMPONENT_GAMMA,
+ 	DDP_COMPONENT_DITHER0,
+ 	DDP_COMPONENT_RDMA0,
+ 	DDP_COMPONENT_DSI0,
+diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
+index e97b247ef4..fe021d4342 100644
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -811,6 +811,17 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi)
+ 	if (!dsi->enabled)
+ 		return;
+ 
++	/*
++	 * The commands that turn the panel off leave the engine in command
++	 * mode. The CRTC is disabled next and waits for one more frame, so go
++	 * back to sending video until mtk_dsi_poweroff().
++	 */
++	if ((dsi->mode_flags & MIPI_DSI_MODE_VIDEO) &&
++	    !(readl(dsi->regs + DSI_MODE_CTRL) & MODE)) {
++		mtk_dsi_set_mode(dsi);
++		mtk_dsi_start(dsi);
++	}
++
+ 	dsi->enabled = false;
+ }
+ 
+diff --git a/drivers/gpu/drm/panel/panel-himax-hx8394.c b/drivers/gpu/drm/panel/panel-himax-hx8394.c
+index 09124610fd..d5bc7886a3 100644
+--- a/drivers/gpu/drm/panel/panel-himax-hx8394.c
++++ b/drivers/gpu/drm/panel/panel-himax-hx8394.c
+@@ -82,6 +82,8 @@ struct hx8394_panel_desc {
+ 	unsigned long mode_flags;
+ 	enum mipi_dsi_pixel_format format;
+ 	void (*init_sequence)(struct mipi_dsi_multi_context *dsi_ctx);
++	/* Send the init sequence before the video stream starts */
++	bool init_before_video;
+ };
+ 
+ static inline struct hx8394 *panel_to_hx8394(struct drm_panel *panel)
+@@ -860,6 +862,169 @@ static const struct hx8394_panel_desc waveshare_5_5_inch_a_desc = {
+ 	.init_sequence = waveshare_5_5_inch_a_init_sequence,
+ };
+ 
++/* The panels of the ECHO Moon, 4.7" AUO glass from two module makers */
++static void echo_moon_guoxian_init_sequence(struct mipi_dsi_multi_context *dsi_ctx)
++{
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETEXTC,
++				     0xff, 0x83, 0x94);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETMIPI,
++				     0x63, 0x03, 0x68, 0x6b, 0xb2, 0xc0);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETPOWER,
++				     0x50, 0x12, 0x72, 0x09, 0x32, 0x24, 0x71, 0x71, 0x4e, 0x43);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETDISP,
++				     0x00, 0x80, 0x64, 0x05, 0x07, 0x2f);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETCYC,
++				     0x01, 0x72, 0x01, 0x72, 0x01, 0x72, 0x01, 0x0c, 0x86, 0x75,
++				     0x00, 0x3f, 0x01, 0x72, 0x01, 0x72, 0x01, 0x72, 0x01, 0x0c,
++				     0x86);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETVCOM,
++				     0x72, 0x72);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGIP0,
++				     0x00, 0x00, 0x06, 0x06, 0x01, 0x01, 0x10, 0x00, 0x32, 0x10,
++				     0x00, 0x00, 0x00, 0x32, 0x15, 0x04, 0x35, 0x04, 0x32, 0x15,
++				     0x14, 0x05, 0x14, 0x37, 0x33, 0x00, 0x00, 0x37, 0x00, 0x07,
++				     0x37, 0x05, 0x40);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGIP1,
++				     0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18,
++				     0x18, 0x18, 0x18, 0x18, 0x25, 0x24, 0x27, 0x26, 0x18, 0x18,
++				     0x47, 0x46, 0x43, 0x42, 0x41, 0x40, 0x45, 0x44, 0x05, 0x04,
++				     0x01, 0x00, 0x07, 0x06, 0x03, 0x02, 0x21, 0x20, 0x23, 0x22,
++				     0x18, 0x18, 0x18, 0x18);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGIP2,
++				     0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18,
++				     0x18, 0x18, 0x18, 0x18, 0x22, 0x23, 0x20, 0x21, 0x18, 0x18,
++				     0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x02, 0x03, 0x02, 0x03,
++				     0x06, 0x07, 0x00, 0x01, 0x04, 0x05, 0x26, 0x27, 0x24, 0x25,
++				     0x18, 0x18, 0x18, 0x18);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGAMMA,
++				     0x0a, 0x1a, 0x30, 0x34, 0x35, 0x40, 0x3c, 0x3b, 0x82, 0x90,
++				     0xa0, 0x9c, 0xa2, 0xb0, 0xb6, 0xb5, 0xbf, 0xbb, 0xb3, 0xb8,
++				     0xbc, 0x5b, 0x59, 0x58, 0x5a, 0x5a, 0x5c, 0x5f, 0x7f, 0x00,
++				     0x16, 0x24, 0x2c, 0x35, 0x32, 0x3c, 0x3b, 0x72, 0x84, 0x96,
++				     0x96, 0xa1, 0xb3, 0xb5, 0xb5, 0xc0, 0xbf, 0xb9, 0xbe, 0xc4,
++				     0x61, 0x5d, 0x61, 0x63, 0x64, 0x66, 0x67, 0x7f);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_UNKNOWN1,
++				     0x1f, 0x31);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETPANEL,
++				     0x0b);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_UNKNOWN3,
++				     0x02);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETREGBANK,
++				     0x01);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETPOWER,
++				     0x00);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETREGBANK,
++				     0x00);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETDISP,
++				     0x00, 0x80, 0x64, 0x05, 0x07, 0x2f, 0x00, 0x00, 0x00, 0x00,
++				     0xc0, 0x18);
++}
++
++static const struct drm_display_mode echo_moon_guoxian_mode = {
++	.clock = 75333,
++	.hdisplay = 720,
++	.hsync_start = 720 + 99,
++	.hsync_end = 720 + 99 + 99,
++	.htotal = 720 + 99 + 99 + 44,
++	.vdisplay = 1280,
++	.vsync_start = 1280 + 9,
++	.vsync_end = 1280 + 9 + 2,
++	.vtotal = 1280 + 9 + 2 + 16,
++	.width_mm = 58,
++	.height_mm = 103,
++};
++
++static const struct hx8394_panel_desc echo_moon_guoxian_desc = {
++	.mode = &echo_moon_guoxian_mode,
++	.lanes = 4,
++	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE |
++		      MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS,
++	.format = MIPI_DSI_FMT_RGB888,
++	.init_sequence = echo_moon_guoxian_init_sequence,
++	.init_before_video = true,
++};
++
++static void echo_moon_boyi_init_sequence(struct mipi_dsi_multi_context *dsi_ctx)
++{
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETEXTC,
++				     0xff, 0x83, 0x94);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETMIPI,
++				     0x63, 0x03, 0x68, 0x6b, 0xb2, 0xc0);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETPOWER,
++				     0x50, 0x12, 0x72, 0x09, 0x32, 0x24, 0x71, 0x71, 0x4e, 0x43);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETDISP,
++				     0x00, 0x80, 0x64, 0x05, 0x07, 0x2f);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETCYC,
++				     0x01, 0x72, 0x01, 0x72, 0x01, 0x72, 0x01, 0x0c, 0x86, 0x75,
++				     0x00, 0x3f, 0x01, 0x72, 0x01, 0x72, 0x01, 0x72, 0x01, 0x0c,
++				     0x86);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETVCOM,
++				     0x72, 0x72);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGIP0,
++				     0x00, 0x00, 0x06, 0x06, 0x01, 0x01, 0x10, 0x00, 0x32, 0x10,
++				     0x00, 0x00, 0x00, 0x32, 0x15, 0x04, 0x35, 0x04, 0x32, 0x15,
++				     0x14, 0x05, 0x14, 0x37, 0x33, 0x00, 0x00, 0x37, 0x00, 0x07,
++				     0x37, 0x05, 0x40);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGIP1,
++				     0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18,
++				     0x18, 0x18, 0x18, 0x18, 0x25, 0x24, 0x27, 0x26, 0x18, 0x18,
++				     0x47, 0x46, 0x43, 0x42, 0x41, 0x40, 0x45, 0x44, 0x05, 0x04,
++				     0x01, 0x00, 0x07, 0x06, 0x03, 0x02, 0x21, 0x20, 0x23, 0x22,
++				     0x18, 0x18, 0x18, 0x18);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGIP2,
++				     0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18,
++				     0x18, 0x18, 0x18, 0x18, 0x22, 0x23, 0x20, 0x21, 0x18, 0x18,
++				     0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x02, 0x03, 0x02, 0x03,
++				     0x06, 0x07, 0x00, 0x01, 0x04, 0x05, 0x26, 0x27, 0x24, 0x25,
++				     0x18, 0x18, 0x18, 0x18);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETGAMMA,
++				     0x0a, 0x1a, 0x30, 0x34, 0x35, 0x40, 0x3c, 0x3b, 0x82, 0x90,
++				     0xa0, 0x9c, 0xa2, 0xb0, 0xb6, 0xb5, 0xbf, 0xbb, 0xb3, 0xb8,
++				     0xbc, 0x5b, 0x59, 0x58, 0x5a, 0x5a, 0x5c, 0x5f, 0x7f, 0x00,
++				     0x16, 0x24, 0x2c, 0x35, 0x32, 0x3c, 0x3b, 0x72, 0x84, 0x96,
++				     0x96, 0xa1, 0xb3, 0xb5, 0xb5, 0xc0, 0xbf, 0xb9, 0xbe, 0xc4,
++				     0x61, 0x5d, 0x61, 0x63, 0x64, 0x66, 0x67, 0x7f);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_UNKNOWN1,
++				     0x1f, 0x31);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETPANEL,
++				     0x0b);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_UNKNOWN3,
++				     0x02);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETREGBANK,
++				     0x01);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETPOWER,
++				     0x00);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETREGBANK,
++				     0x00);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, HX8394_CMD_SETDISP,
++				     0x00, 0x80, 0x64, 0x05, 0x07, 0x2f, 0x00, 0x00, 0x00, 0x00,
++				     0xc0, 0x18);
++}
++
++static const struct drm_display_mode echo_moon_boyi_mode = {
++	.clock = 75333,
++	.hdisplay = 720,
++	.hsync_start = 720 + 99,
++	.hsync_end = 720 + 99 + 99,
++	.htotal = 720 + 99 + 99 + 44,
++	.vdisplay = 1280,
++	.vsync_start = 1280 + 9,
++	.vsync_end = 1280 + 9 + 2,
++	.vtotal = 1280 + 9 + 2 + 16,
++	.width_mm = 58,
++	.height_mm = 103,
++};
++
++static const struct hx8394_panel_desc echo_moon_boyi_desc = {
++	.mode = &echo_moon_boyi_mode,
++	.lanes = 4,
++	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE |
++		      MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS,
++	.format = MIPI_DSI_FMT_RGB888,
++	.init_sequence = echo_moon_boyi_init_sequence,
++	.init_before_video = true,
++};
++
+ static int hx8394_disable(struct drm_panel *panel)
+ {
+ 	struct hx8394 *ctx = panel_to_hx8394(panel);
+@@ -872,7 +1037,7 @@ static int hx8394_disable(struct drm_panel *panel)
+ 	return dsi_ctx.accum_err;
+ }
+ 
+-static int hx8394_enable(struct drm_panel *panel)
++static int hx8394_init(struct drm_panel *panel)
+ {
+ 	struct hx8394 *ctx = panel_to_hx8394(panel);
+ 	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
+@@ -892,6 +1057,13 @@ static int hx8394_enable(struct drm_panel *panel)
+ 	return dsi_ctx.accum_err;
+ }
+ 
++static int hx8394_enable(struct drm_panel *panel)
++{
++	struct hx8394 *ctx = panel_to_hx8394(panel);
++
++	return ctx->desc->init_before_video ? 0 : hx8394_init(panel);
++}
++
+ static int hx8394_unprepare(struct drm_panel *panel)
+ {
+ 	struct hx8394 *ctx = panel_to_hx8394(panel);
+@@ -927,8 +1099,16 @@ static int hx8394_prepare(struct drm_panel *panel)
+ 
+ 	msleep(180);
+ 
++	if (ctx->desc->init_before_video) {
++		ret = hx8394_init(panel);
++		if (ret)
++			goto disable_iovcc;
++	}
++
+ 	return 0;
+ 
++disable_iovcc:
++	regulator_disable(ctx->iovcc);
+ disable_vcc:
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+ 	regulator_disable(ctx->vcc);
+@@ -1053,6 +1233,8 @@ static void hx8394_remove(struct mipi_dsi_device *dsi)
+ }
+ 
+ static const struct of_device_id hx8394_of_match[] = {
++	{ .compatible = "echo,moon-boyi-panel", .data = &echo_moon_boyi_desc },
++	{ .compatible = "echo,moon-guoxian-panel", .data = &echo_moon_guoxian_desc },
+ 	{ .compatible = "hannstar,hsd060bhw4", .data = &hsd060bhw4_desc },
+ 	{ .compatible = "huiling,hl055fhav028c", .data = &hl055fhav028c_desc },
+ 	{ .compatible = "powkiddy,x55-panel", .data = &powkiddy_x55_desc },
+diff --git a/drivers/iio/accel/mc3230.c b/drivers/iio/accel/mc3230.c
+index b45897210a..1aa1f90957 100644
+--- a/drivers/iio/accel/mc3230.c
++++ b/drivers/iio/accel/mc3230.c
+@@ -22,6 +22,14 @@
+ #define MC3230_MODE_OPCON_STANDBY	0x03
+ 
+ #define MC3230_REG_CHIP_ID		0x18
++
++/* Registers for more than 8 bits, not on every chip */
++#define MC3230_REG_XOUT_EX		0x0d
++#define MC3230_REG_YOUT_EX		0x0f
++#define MC3230_REG_ZOUT_EX		0x11
++#define MC3230_REG_RANGE		0x20
++#define MC3230_RANGE_8G_14BIT		0x25
++
+ #define MC3230_REG_PRODUCT_CODE		0x3b
+ 
+ /*
+@@ -36,6 +44,8 @@ struct mc3230_chip_info {
+ 	const u8 chip_id;
+ 	const u8 product_code;
+ 	const int scale;
++	/* Use the 14-bit registers, with a range of +-8 g */
++	const bool extended;
+ };
+ 
+ static const struct mc3230_chip_info mc3230_chip_info = {
+@@ -50,8 +60,9 @@ static const struct mc3230_chip_info mc3510c_chip_info = {
+ 	.name = "mc3510c",
+ 	.chip_id = 0x23,
+ 	.product_code = 0x10,
+-	/* Was obtained empirically */
+-	.scale = 625000000,
++	/* 9.80665 / 1024 */
++	.scale = 9576807,
++	.extended = true,
+ };
+ 
+ #define MC3230_CHANNEL(reg, axis) {	\
+@@ -90,6 +101,12 @@ static const struct iio_chan_spec mc3230_channels[] = {
+ 	MC3230_CHANNEL(MC3230_REG_ZOUT, Z),
+ };
+ 
++static const struct iio_chan_spec mc3230_ext_channels[] = {
++	MC3230_CHANNEL(MC3230_REG_XOUT_EX, X),
++	MC3230_CHANNEL(MC3230_REG_YOUT_EX, Y),
++	MC3230_CHANNEL(MC3230_REG_ZOUT_EX, Z),
++};
++
+ static int mc3230_set_opcon(struct mc3230_data *data, int opcon)
+ {
+ 	int ret;
+@@ -122,6 +139,13 @@ static int mc3230_read_raw(struct iio_dev *indio_dev,
+ 
+ 	switch (mask) {
+ 	case IIO_CHAN_INFO_RAW:
++		if (data->chip_info->extended) {
++			ret = i2c_smbus_read_word_data(data->client, chan->address);
++			if (ret < 0)
++				return ret;
++			*val = sign_extend32(ret, 15);
++			return IIO_VAL_INT;
++		}
+ 		ret = i2c_smbus_read_byte_data(data->client, chan->address);
+ 		if (ret < 0)
+ 			return ret;
+@@ -183,6 +207,20 @@ static int mc3230_probe(struct i2c_client *client)
+ 	indio_dev->channels = mc3230_channels;
+ 	indio_dev->num_channels = ARRAY_SIZE(mc3230_channels);
+ 
++	if (chip_info->extended) {
++		indio_dev->channels = mc3230_ext_channels;
++		indio_dev->num_channels = ARRAY_SIZE(mc3230_ext_channels);
++
++		/* The range can only be changed in standby */
++		ret = mc3230_set_opcon(data, MC3230_MODE_OPCON_STANDBY);
++		if (ret < 0)
++			return ret;
++		ret = i2c_smbus_write_byte_data(client, MC3230_REG_RANGE,
++						MC3230_RANGE_8G_14BIT);
++		if (ret < 0)
++			return ret;
++	}
++
+ 	ret = mc3230_set_opcon(data, MC3230_MODE_OPCON_WAKE);
+ 	if (ret < 0)
+ 		return ret;
+diff --git a/drivers/input/keyboard/mtk-pmic-keys.c b/drivers/input/keyboard/mtk-pmic-keys.c
+index 6aaca67e77..3d54ecd3ac 100644
+--- a/drivers/input/keyboard/mtk-pmic-keys.c
++++ b/drivers/input/keyboard/mtk-pmic-keys.c
+@@ -26,6 +26,10 @@
+ #define MTK_PMIC_PWRKEY_RST	BIT(6)
+ #define MTK_PMIC_HOMEKEY_RST	BIT(5)
+ 
++#define MTK_PMIC_MT6328_RST_DU_MASK	GENMASK(13, 12)
++#define MTK_PMIC_MT6328_PWRKEY_RST	BIT(9)
++#define MTK_PMIC_MT6328_HOMEKEY_RST	BIT(8)
++
+ #define MTK_PMIC_MT6331_RST_DU_MASK	GENMASK(13, 12)
+ #define MTK_PMIC_MT6331_PWRKEY_RST	BIT(9)
+ #define MTK_PMIC_MT6331_HOMEKEY_RST	BIT(8)
+@@ -84,12 +88,12 @@ static const struct mtk_pmic_regs mt6323_regs = {
+ static const struct mtk_pmic_regs mt6328_regs = {
+ 	.keys_regs[MTK_PMIC_PWRKEY_INDEX] =
+ 		MTK_PMIC_KEYS_REGS(MT6328_TOPSTATUS,
+-		0x2, MT6328_INT_MISC_CON, 0x4, MTK_PMIC_PWRKEY_RST),
++		0x2, MT6328_INT_MISC_CON, 0x4, MTK_PMIC_MT6328_PWRKEY_RST),
+ 	.keys_regs[MTK_PMIC_HOMEKEY_INDEX] =
+ 		MTK_PMIC_KEYS_REGS(MT6328_TOPSTATUS,
+-		0x4, MT6328_INT_MISC_CON, 0x2, MTK_PMIC_HOMEKEY_RST),
++		0x4, MT6328_INT_MISC_CON, 0x2, MTK_PMIC_MT6328_HOMEKEY_RST),
+ 	.pmic_rst_reg = MT6328_TOP_RST_MISC,
+-	.rst_lprst_mask = MTK_PMIC_RST_DU_MASK,
++	.rst_lprst_mask = MTK_PMIC_MT6328_RST_DU_MASK,
+ };
+ 
+ static const struct mtk_pmic_regs mt6331_regs = {
+diff --git a/drivers/leds/leds-pwm.c b/drivers/leds/leds-pwm.c
+index 6c1f2f50ff..3a94edf77a 100644
+--- a/drivers/leds/leds-pwm.c
++++ b/drivers/leds/leds-pwm.c
+@@ -32,6 +32,7 @@ struct led_pwm_data {
+ 	struct pwm_device	*pwm;
+ 	struct pwm_state	pwmstate;
+ 	unsigned int		active_low;
++	u32			max_duty_percent;
+ };
+ 
+ struct led_pwm_priv {
+@@ -47,8 +48,8 @@ static int led_pwm_set(struct led_classdev *led_cdev,
+ 	unsigned int max = led_dat->cdev.max_brightness;
+ 	unsigned long long duty = led_dat->pwmstate.period;
+ 
+-	duty *= brightness;
+-	do_div(duty, max);
++	duty *= brightness * led_dat->max_duty_percent;
++	do_div(duty, max * 100);
+ 
+ 	if (led_dat->active_low)
+ 		duty = led_dat->pwmstate.period - duty;
+@@ -89,6 +90,10 @@ static int led_pwm_add(struct device *dev, struct led_pwm_priv *priv,
+ 	int ret;
+ 
+ 	led_data->active_low = led->active_low;
++	/* for LEDs that must not be driven continuously, such as a camera flash */
++	if (fwnode_property_read_u32(fwnode, "max-duty-percent", &led_data->max_duty_percent) ||
++	    led_data->max_duty_percent > 100)
++		led_data->max_duty_percent = 100;
+ 	led_data->cdev.name = led->name;
+ 	led_data->cdev.brightness = LED_OFF;
+ 	led_data->cdev.max_brightness = led->max_brightness;
+diff --git a/drivers/mfd/mt6397-core.c b/drivers/mfd/mt6397-core.c
+index eb24902552..66fd32d140 100644
+--- a/drivers/mfd/mt6397-core.c
++++ b/drivers/mfd/mt6397-core.c
+@@ -188,6 +188,9 @@ static const struct mfd_cell mt6328_devs[] = {
+ 		.num_resources = ARRAY_SIZE(mt6328_pwrc_resources),
+ 		.resources = mt6328_pwrc_resources,
+ 		.of_compatible = "mediatek,mt6328-pwrc"
++	}, {
++		.name = "mt6328-battery",
++		.of_compatible = "mediatek,mt6328-battery"
+ 	},
+ };
+ 
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 7364931dad..3dfc6d16d8 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -586,4 +586,5 @@ source "drivers/misc/keba/Kconfig"
+ source "drivers/misc/amd-sbi/Kconfig"
+ source "drivers/misc/rp1/Kconfig"
+ source "drivers/misc/issei/Kconfig"
++source "drivers/misc/mediatek/Kconfig"
+ endmenu
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index e8d8d5d88c..54afea4299 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -71,3 +71,4 @@ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
++obj-$(CONFIG_MTK_COMBO)		+= mediatek/
+diff --git a/drivers/misc/mediatek/Kconfig b/drivers/misc/mediatek/Kconfig
+index 25a9bf3d9c..8cc3dd5407 100644
+--- a/drivers/misc/mediatek/Kconfig
++++ b/drivers/misc/mediatek/Kconfig
+@@ -1,5 +1,5 @@
+ menu "Mediatek Peripherals "
+-depends on ARM
++depends on ARM || ARM64
+ config MTK_PLATFORM
+         string "MTK platform name"
+ source "drivers/misc/mediatek/btif/Kconfig"
+diff --git a/drivers/misc/mediatek/Makefile b/drivers/misc/mediatek/Makefile
+index bc1bbfc5ef..991ef754f5 100644
+--- a/drivers/misc/mediatek/Makefile
++++ b/drivers/misc/mediatek/Makefile
+@@ -11,14 +11,11 @@
+ # GNU General Public License for more details.
+ #
+ 
+-#$(call all-subdir-src-or-makefile)
+-ifeq ($(subst ",,$(CONFIG_MTK_PLATFORM)),)
+-    $(info CONFIG_MTK_PLATFORM empty...try to set it)
+-    CONFIG_MTK_PLATFORM = "mt7623"
+-    $(info CONFIG_MTK_PLATFORM: $(CONFIG_MTK_PLATFORM))
++MTK_PLATFORM := mt7623
++ifeq ($(CONFIG_MTK_COMBO_CHIP_CONSYS_6735),y)
++MTK_PLATFORM := mt6735
+ endif
+-
+-export MTK_PLATFORM = $(subst ",,$(CONFIG_MTK_PLATFORM))
++export MTK_PLATFORM
+ 
+ #subdir-ccflags-y += -Werror
+ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/
+diff --git a/drivers/misc/mediatek/btif/common/btif_plat.c b/drivers/misc/mediatek/btif/common/btif_plat.c
+index 2551db16bb..0fed40478c 100644
+--- a/drivers/misc/mediatek/btif/common/btif_plat.c
++++ b/drivers/misc/mediatek/btif/common/btif_plat.c
+@@ -215,7 +215,7 @@ static void _btif_set_default_setting(void)
+ 	unsigned int irq_info[3] = {0, 0, 0};
+ 	unsigned int phy_base;
+ 
+-	node = of_find_compatible_node(NULL, NULL, "mediatek,mtk-btif");
++	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6735-btif");
+ 	if (node) {
+ 		mtk_btif.p_irq->irq_id = irq_of_parse_and_map(node, 0);
+ 		/*fixme, be compitable arch 64bits*/
+diff --git a/drivers/misc/mediatek/btif/common/mtk_btif.c b/drivers/misc/mediatek/btif/common/mtk_btif.c
+index 80df6972f4..545993dc43 100644
+--- a/drivers/misc/mediatek/btif/common/mtk_btif.c
++++ b/drivers/misc/mediatek/btif/common/mtk_btif.c
+@@ -205,7 +205,7 @@ static struct timespec64 btif_rxd_time_stamp[MAX_BTIF_RXD_TIME_REC];
+ 
+ #ifdef CONFIG_OF
+ const struct of_device_id apbtif_of_ids[] = {
+-	{ .compatible = "mediatek,mtk-btif", },
++	{ .compatible = "mediatek,mt6735-btif", },
+ 	{}
+ };
+ #endif
+@@ -3238,6 +3238,11 @@ static int BTIF_init(void)
+ 		BTIF_ERR_FUNC("BTIF platform driver registered failed, ret(%d)\n", i_ret);
+ 		goto err_exit1;
+ 	}
++	if (!g_btif[0].private_data) {
++		BTIF_ERR_FUNC("no BTIF device\n");
++		platform_driver_unregister(&mtk_btif_dev_drv);
++		return -ENODEV;
++	}
+ 
+ 	i_ret = driver_create_file(&mtk_btif_dev_drv.driver, &driver_attr_flag);
+ 	if (i_ret)
+diff --git a/drivers/misc/mediatek/connectivity/Kconfig b/drivers/misc/mediatek/connectivity/Kconfig
+index ad1a3e051e..a057e97785 100644
+--- a/drivers/misc/mediatek/connectivity/Kconfig
++++ b/drivers/misc/mediatek/connectivity/Kconfig
+@@ -1,6 +1,7 @@
+ config MTK_COMBO
+ 	tristate "MediaTek Connectivity Combo Chip Support"
+ 	select MTK_BTIF
++	select ZLIB_DEFLATE
+ 	help
+ 	  MTK connectivity combo chip driver for MT66xx
+ 
+diff --git a/drivers/misc/mediatek/connectivity/common/Makefile b/drivers/misc/mediatek/connectivity/common/Makefile
+index dcf94827b3..7aa5e49cab 100644
+--- a/drivers/misc/mediatek/connectivity/common/Makefile
++++ b/drivers/misc/mediatek/connectivity/common/Makefile
+@@ -1,4 +1,4 @@
+-subdir-ccflags-y += -Werror -Wno-error=missing-prototypes \
++subdir-ccflags-y += -Wno-unneeded-internal-declaration -Wno-cast-function-type-strict \
+ 	-I$(srctree)/drivers/misc/mediatek/include/mt-plat
+ 
+ #ifneq ($(filter "MT6620E3",$(CONFIG_MTK_COMBO_CHIP)),)
+@@ -20,8 +20,8 @@ ifneq ($(filter CONSYS_%,$(CONFIG_MTK_COMBO_CHIP)),)
+ 	obj-y   +=  conn_soc/
+ endif
+ 
+-ifneq ($(filter CONSYS_7623,$(CONFIG_MTK_COMBO_CHIP)),)
+-# The 7623 WMT core is initialized by its WLAN/BT consumers.
++ifneq ($(filter CONSYS_7623 CONSYS_6735,$(CONFIG_MTK_COMBO_CHIP)),)
++# The 7623/6735 WMT core is initialized by its WLAN/BT consumers.
+ else
+ obj-y   +=  common_detect/
+ endif
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/core/include/wmt_conf.h b/drivers/misc/mediatek/connectivity/common/conn_soc/core/include/wmt_conf.h
+index 4c64b6b5e6..3218879b0d 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/core/include/wmt_conf.h
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/core/include/wmt_conf.h
+@@ -31,7 +31,11 @@
+ ********************************************************************************
+ */
+ #define CUST_CFG_WMT "WMT_SOC.cfg"
++#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6735
++#define CUST_CFG_WMT_PREFIX "mediatek/mt6735/"
++#else
+ #define CUST_CFG_WMT_PREFIX "/system/etc/firmware/"
++#endif
+ 
+ /*******************************************************************************
+ *                    E X T E R N A L   R E F E R E N C E S
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/core/wmt_conf.c b/drivers/misc/mediatek/connectivity/common/conn_soc/core/wmt_conf.c
+index 3009bd26df..6063dc2150 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/core/wmt_conf.c
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/core/wmt_conf.c
+@@ -483,7 +483,7 @@ INT32 wmt_conf_read_file(VOID)
+ 		return ret;
+ 	}
+ 	WMT_DBG_FUNC("WMT config file:%s\n", &(gDevWmt.cWmtcfgName[0]));
+-	if (0 == wmt_dev_patch_get(&gDevWmt.cWmtcfgName[0], (osal_firmware **) &gDevWmt.pWmtCfg, 0)) {
++	if (0 == wmt_dev_firmware_get(&gDevWmt.cWmtcfgName[0], (osal_firmware **) &gDevWmt.pWmtCfg, 0)) {
+ 		/*get full name patch success */
+ 		WMT_DBG_FUNC("get full file name(%s) buf(0x%p) size(%d)\n",
+ 			      &gDevWmt.cWmtcfgName[0], gDevWmt.pWmtCfg->data, gDevWmt.pWmtCfg->size);
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_dev.c b/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_dev.c
+index 95100c5a94..742cc967f4 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_dev.c
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_dev.c
+@@ -1588,9 +1588,8 @@ INT32 wmt_dev_firmware_get(const char *name, osal_firmware **ppFirmware, INT32 p
+ 	if (*ppFirmware)
+ 		wmt_dev_patch_put(ppFirmware);
+ 
++	/* no device yet when the configuration is read */
+ 	dev = wmt_plat_get_device();
+-	if (!dev)
+-		return -ENODEV;
+ 
+ 	ret = request_firmware(&firmware, name, dev);
+ 	if (ret) {
+@@ -1652,11 +1651,17 @@ VOID wmt_dev_patch_info_free(VOID)
+ 
+ }
+ 
++#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6735
++#define WMT_FW_DIR "mediatek/mt6735"
++#else
++#define WMT_FW_DIR "mediatek/mt7623"
++#endif
++
+ INT32 wmt_dev_patch_info_prepare(VOID)
+ {
+ 	static const char * const patch_names[] = {
+-		"mediatek/mt7623/ROMv2_lm_patch_1_0_hdr.bin",
+-		"mediatek/mt7623/ROMv2_lm_patch_1_1_hdr.bin",
++		WMT_FW_DIR "/ROMv2_lm_patch_1_0_hdr.bin",
++		WMT_FW_DIR "/ROMv2_lm_patch_1_1_hdr.bin",
+ 	};
+ 	osal_firmware *patch = NULL;
+ 	P_WMT_PATCH_INFO patch_info;
+@@ -2638,8 +2643,11 @@ int mtk_wcn_soc_common_drv_init(void)
+ 	mutex_lock(&gWmtInitLock);
+ 	if (!gWmtInitialized) {
+ 		ret = WMT_init();
+-		if (!ret)
++		if (!ret) {
+ 			gWmtInitialized = true;
++			/* Bluetooth can be the first user, so not in the Wi-Fi driver */
++			ret = mtk_wcn_wmt_set_btif_hif();
++		}
+ 	}
+ 	mutex_unlock(&gWmtInitLock);
+ 
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_exp.c b/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_exp.c
+index d38dc3fe6e..53c34dc75d 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_exp.c
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/linux/pri/wmt_exp.c
+@@ -98,8 +98,8 @@ static MTK_WCN_BOOL mtk_wcn_wmt_func_ctrl(ENUM_WMTDRV_TYPE_T type, ENUM_WMT_OPID
+ 	pOp->op.opId = opId;
+ 	pOp->op.au4OpData[0] = type;
+ 	if (WMTDRV_TYPE_WIFI == type)
+-		pSignal->timeoutValue = 4000;
+-		/*donot block system server/init/netd from longer than 5s, in case of ANR happens*/
++		/* may have to wait for Bluetooth, which starts at the same time */
++		pSignal->timeoutValue = 20000;
+ 	else
+ 		pSignal->timeoutValue = (WMT_OPID_FUNC_ON == pOp->op.opId) ? MAX_FUNC_ON_TIME : MAX_FUNC_OFF_TIME;
+ 
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/Makefile b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/Makefile
+similarity index 100%
+copy from drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/Makefile
+copy to drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/Makefile
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/include/mtk_wcn_consys_hw.h b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/include/mtk_wcn_consys_hw.h
+similarity index 98%
+copy from drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/include/mtk_wcn_consys_hw.h
+copy to drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/include/mtk_wcn_consys_hw.h
+index 94d6af9d0b..141d9fbd90 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/include/mtk_wcn_consys_hw.h
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/include/mtk_wcn_consys_hw.h
+@@ -42,7 +42,8 @@
+ */
+ 
+ /*tag start:new platform need to make sure these define */
+-#define PLATFORM_SOC_CHIP 0x7623
++/* MT6735M and MT6737M; the MT6735 is 0x0321, the MT6753 0x0337 */
++#define PLATFORM_SOC_CHIP 0x0335
+ /*tag end*/
+ 
+ #ifdef CONFIG_OF
+@@ -59,7 +60,7 @@ struct CONSYS_BASE_ADDRESS {
+ #define CONSYS_TOP_CLKCG_SET_OFFSET	0x00000054
+ #define CONSYS_WD_SYS_RST_OFFSET		0x00000018
+ #define CONSYS_AP2CONN_OSC_EN_OFFSET	0x00000800
+-#define CONSYS_EMI_MAPPING_OFFSET		0x00000310
++#define CONSYS_EMI_MAPPING_OFFSET		0x00000320
+ /*AP_RGU_BASE*/
+ #define CONSYS_CPU_SW_RST_OFFSET		0x00000018
+ /*SPM_BASE*/
+@@ -99,7 +100,7 @@ struct CONSYS_BASE_ADDRESS {
+ #define SPM_BASE				0xF0006000
+ #define CONN_MCU_CONFIG_BASE	0xF8070000
+ /*GIC Interrupt ID*/
+-#define MT_CONN2AP_BTIF_WAKEUP_IRQ_ID 237
++#define MT_CONN2AP_BTIF_WAKEUP_IRQ_ID 259
+ /*tag end*/
+ 
+ /*connsys register offset define(hard code mode)*/
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/mtk_wcn_consys_hw.c b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/mtk_wcn_consys_hw.c
+similarity index 88%
+copy from drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/mtk_wcn_consys_hw.c
+copy to drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/mtk_wcn_consys_hw.c
+index 50b2c7a7a9..ad183fa28a 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/mtk_wcn_consys_hw.c
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/mtk_wcn_consys_hw.c
+@@ -28,7 +28,7 @@
+ #include <linux/memblock.h>
+ #include "osal_typedef.h"
+ #include "mtk_wcn_consys_hw.h"
+-#include <linux/mfd/mt6323/registers.h>
++#include <linux/mfd/mt6328/registers.h>
+ #include <linux/regmap.h>
+ #if CONSYS_EMI_MPU_SETTING
+ #include <emi_mpu.h>
+@@ -89,13 +89,14 @@ static struct regulator *reg_VCN28;
+ static struct regulator *reg_VCN33_BT;
+ static struct regulator *reg_VCN33_WIFI;
+ static struct pinctrl *consys_pinctrl;
+-static struct pinctrl *mt6625_spi_pinctrl;
+-static struct pinctrl_state *mt6625_spi_default;
+ static struct regmap *pmic_regmap;
+ #define DYNAMIC_DUMP_GROUP_NUM 5
+ 
++/* the regulator is switched by the chip (1) or by software (0) */
++#define MT6328_VCN_ON_CTRL	BIT(3)
++
+ static const struct of_device_id apwmt_of_ids[] = {
+-	{.compatible = "mediatek,mt7623-consys"},
++	{.compatible = "mediatek,mt6735-consys"},
+ 	{}
+ };
+ MODULE_DEVICE_TABLE(of, apwmt_of_ids);
+@@ -104,7 +105,7 @@ static struct platform_driver mtk_wmt_dev_drv = {
+ 	.probe = mtk_wmt_probe,
+ 	.remove = mtk_wmt_remove,
+ 	.driver = {
+-		   .name = "mt7623consys",
++		   .name = "mt6735-consys",
+ 		   .of_match_table = of_match_ptr(apwmt_of_ids),
+ 		   },
+ };
+@@ -115,20 +116,6 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
+ 	struct device_node *node = NULL;
+ 	struct platform_device *pwrap_pdev;
+ 
+-	mt6625_spi_pinctrl  = devm_pinctrl_get(&pdev->dev);
+-	if (IS_ERR(mt6625_spi_pinctrl)) {
+-		ret = PTR_ERR(mt6625_spi_pinctrl);
+-		WMT_PLAT_ERR_FUNC("Wmt cannot find pinctrl!\n");
+-		goto set_pin_exit;
+-	}
+-	mt6625_spi_default = pinctrl_lookup_state(mt6625_spi_pinctrl, "default");
+-	if (IS_ERR(mt6625_spi_default)) {
+-		ret = PTR_ERR(mt6625_spi_default);
+-		WMT_PLAT_ERR_FUNC("Wmt Cannot find pinctrl default!\n");
+-		goto set_pin_exit;
+-	}
+-	pinctrl_select_state(mt6625_spi_pinctrl, mt6625_spi_default);
+-set_pin_exit:
+ 
+ 	node = of_parse_phandle(pdev->dev.of_node, "mediatek,pwrap-regmap", 0);
+ 	if (!node) {
+@@ -183,11 +170,8 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	consys_pinctrl = devm_pinctrl_get(&pdev->dev);
+-	if (IS_ERR(consys_pinctrl)) {
+-		ret = PTR_ERR(consys_pinctrl);
+-		WMT_PLAT_ERR_FUNC("CanNot find consys pinctrl. ret=%d\n", ret);
+-		return PTR_ERR(consys_pinctrl);
+-	}
++	if (IS_ERR(consys_pinctrl))
++		consys_pinctrl = NULL;	/* the pins are only for GPS */
+ 	my_pdev = pdev;
+ 	pm_runtime_enable(&pdev->dev);
+ 	return 0;
+@@ -258,7 +242,7 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 		WMT_PLAT_DBG_FUNC("++\n");
+ 		/*need PMIC driver provide new API protocol */
+ 		/*1.AP power on VCN_1V8 LDO (with PMIC_WRAP API) VCN_1V8  */
+-		regulator_set_mode(reg_VCN18, REGULATOR_MODE_STANDBY);
++		regmap_clear_bits(pmic_regmap, MT6328_VCN18_CON0, MT6328_VCN_ON_CTRL);
+ 		/* VOL_DEFAULT, VOL_1200, VOL_1300, VOL_1500, VOL_1800... */
+ 		if (reg_VCN18) {
+ 			regulator_set_voltage(reg_VCN18, 1800000, 1800000);
+@@ -277,11 +261,11 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 			/*if co-clock mode: */
+ 			/*2.set VCN28 to SW control mode (with PMIC_WRAP API) */
+ 			/*turn on VCN28 LDO only when FMSYS is activated"  */
+-			regmap_update_bits(pmic_regmap, 0x41C, 0x1 << 14, 0x0 << 14);/*V28*/
++			regmap_clear_bits(pmic_regmap, MT6328_VCN28_CON0, MT6328_VCN_ON_CTRL);
+ 		} else {
+ 			/*if NOT co-clock: */
+ 			/*2.1.switch VCN28 to HW control mode (with PMIC_WRAP API) */
+-			regmap_update_bits(pmic_regmap, 0x41C, 0x1 << 14, 0x1 << 14);/*V28*/
++			regmap_set_bits(pmic_regmap, MT6328_VCN28_CON0, MT6328_VCN_ON_CTRL);
+ 			/*2.2.turn on VCN28 LDO (with PMIC_WRAP API)" */
+ 			/*fix vcn28 not balance warning */
+ 			if (reg_VCN28) {
+@@ -294,7 +278,7 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 		}
+ 
+ 		/*3.assert CONNSYS CPU SW reset  0x10007018 "[12]=1'b1  [31:24]=8'h88 (key)" */
+-		ret = reset_control_reset(rstc);
++		ret = reset_control_assert(rstc);
+ 		if (ret) {
+ 			WMT_PLAT_ERR_FUNC("CONSYS reset failed: %d\n", ret);
+ 			return ret;
+@@ -307,7 +291,7 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 		WMT_PLAT_DBG_FUNC("[CCF]enable clk_infra_conn_main\n");
+ 		/*12.poll CONNSYS CHIP ID until chipid is returned  0x18070008 */
+ 		while (retry-- > 0) {
+-			consysHwChipId = CONSYS_REG_READ(conn_reg.mcu_base + CONSYS_CHIP_ID_OFFSET) - 0xf6d;
++			consysHwChipId = CONSYS_REG_READ(conn_reg.mcu_base + CONSYS_CHIP_ID_OFFSET) ;
+ 
+ 			if ((consysHwChipId == 0x0321) || (consysHwChipId == 0x0335) || (consysHwChipId == 0x0337)) {
+ 				WMT_PLAT_INFO_FUNC("retry(%d)consys chipId(0x%08x)\n", retry, consysHwChipId);
+@@ -325,6 +309,16 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 		if ((0 == retry) || (0 == consysHwChipId))
+ 			WMT_PLAT_ERR_FUNC("Maybe has a consys power on issue,(0x%08x)\n", consysHwChipId);
+ 
++		/* 14. test the memory of the block with the high clock */
++		CONSYS_REG_WRITE(conn_reg.mcu_base + CONSYS_MCU_CFG_ACR_OFFSET,
++				 CONSYS_REG_READ(conn_reg.mcu_base + CONSYS_MCU_CFG_ACR_OFFSET) |
++				 CONSYS_MCU_CFG_ACR_MBIST_BIT);
++
++		/* 16. start its CPU */
++		ret = reset_control_deassert(rstc);
++		if (ret)
++			WMT_PLAT_ERR_FUNC("CONSYS reset release failed: %d\n", ret);
++
+ 		msleep(40);
+ 
+ 	} else {
+@@ -339,7 +333,7 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 			clk_buf_ctrl(CLK_BUF_CONN, 0);
+ #endif
+ 		} else {
+-			regmap_update_bits(pmic_regmap, 0x41C, 0x1 << 14, 0x0 << 14);/*V28*/
++			regmap_clear_bits(pmic_regmap, MT6328_VCN28_CON0, MT6328_VCN_ON_CTRL);
+ 			/*turn off VCN28 LDO (with PMIC_WRAP API)" */
+ 			if (reg_VCN28) {
+ 				if (regulator_disable(reg_VCN28))
+@@ -350,7 +344,7 @@ INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
+ 		}
+ 
+ 		/*AP power off MT6625L VCN_1V8 LDO */
+-		regulator_set_mode(reg_VCN18, REGULATOR_MODE_STANDBY);
++		regmap_clear_bits(pmic_regmap, MT6328_VCN18_CON0, MT6328_VCN_ON_CTRL);
+ 		if (reg_VCN18) {
+ 			if (regulator_disable(reg_VCN18))
+ 				WMT_PLAT_ERR_FUNC("disable VCN_1V8 fail!\n");
+@@ -494,12 +488,12 @@ INT32 mtk_wcn_consys_hw_bt_paldo_ctrl(UINT32 enable)
+ 			if (regulator_enable(reg_VCN33_BT))
+ 				WMT_PLAT_ERR_FUNC("WMT do BT PMIC on fail!\n");
+ 		}
+-		regmap_update_bits(pmic_regmap, 0x416, 0x1 << 5, 0x1 << 5);/*BT*/
++		regmap_set_bits(pmic_regmap, MT6328_VCN33_CON2, MT6328_VCN_ON_CTRL);
+ 		WMT_PLAT_INFO_FUNC("WMT do BT PMIC on\n");
+ 	} else {
+ 		/*do BT PMIC off */
+ 		/*switch BT PALDO control from HW mode to SW mode:0x416[5]-->0x0 */
+-		regmap_update_bits(pmic_regmap, 0x416, 0x1 << 5, 0x0 << 5);/*BT*/
++		regmap_clear_bits(pmic_regmap, MT6328_VCN33_CON2, MT6328_VCN_ON_CTRL);
+ 		if (reg_VCN33_BT)
+ 			if (regulator_disable(reg_VCN33_BT))
+ 				WMT_PLAT_ERR_FUNC("WMT do BT PMIC off fail!\n");
+@@ -523,12 +517,12 @@ INT32 mtk_wcn_consys_hw_wifi_paldo_ctrl(UINT32 enable)
+ 			else
+ 				WMT_PLAT_INFO_FUNC("WMT do WIFI PMIC on !\n");
+ 		}
+-		regmap_update_bits(pmic_regmap, 0x418, 0x1 << 14, 0x1 << 14);/*WIFI*/
++		regmap_set_bits(pmic_regmap, MT6328_VCN33_CON1, MT6328_VCN_ON_CTRL);
+ 		WMT_PLAT_INFO_FUNC("WMT do WIFI PMIC on\n");
+ 	} else {
+ 		/*do WIFI PMIC off */
+ 		/*switch WIFI PALDO control from HW mode to SW mode:0x418[14]-->0x0 */
+-		regmap_update_bits(pmic_regmap, 0x418, 0x1 << 14, 0x0 << 14);/*WIFI*/
++		regmap_clear_bits(pmic_regmap, MT6328_VCN33_CON1, MT6328_VCN_ON_CTRL);
+ 		if (reg_VCN33_WIFI)
+ 			if (regulator_disable(reg_VCN33_WIFI))
+ 				WMT_PLAT_ERR_FUNC("WMT do WIFI PMIC off fail!\n");
+@@ -596,7 +590,7 @@ INT32 mtk_wcn_consys_hw_restore(struct device *device)
+ 		addrPhy = addrPhy | 0x1000;
+ 
+ 		CONSYS_REG_WRITE(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET,
+-				 CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET) | addrPhy);
++				 (CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET) & ~0x1fff) | addrPhy);
+ 
+ 		WMT_PLAT_INFO_FUNC("CONSYS_EMI_MAPPING dump in restore cb(0x%08x)\n",
+ 				   CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET));
+@@ -619,29 +613,18 @@ INT32 mtk_wcn_consys_hw_restore(struct device *device)
+ 	return 0;
+ }
+ 
+-/*Reserved memory by device tree!*/
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
+-static int reserve_memory_consys_fn(unsigned long node, struct reserved_mem *rmem)
+-#else
+-static int reserve_memory_consys_fn(struct reserved_mem *rmem)
+-#endif
++/* Memory shared with the chip. RESERVEDMEM_OF_DECLARE() does nothing in a module. */
++static void consys_find_shared_memory(void)
+ {
+-	WMT_PLAT_WARN_FUNC(" name: %s, base: 0x%llx, size: 0x%llx\n", rmem->name,
+-			   (unsigned long long)rmem->base, (unsigned long long)rmem->size);
+-	gConEmiPhyBase = rmem->base;
+-	return 0;
+-}
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
+-static const struct reserved_mem_ops consys_reserved_mem_ops = {
+-	.node_init = reserve_memory_consys_fn,
+-};
+-
+-RESERVEDMEM_OF_DECLARE(reserve_memory_test, "mediatek,consys-reserve-memory", &consys_reserved_mem_ops);
+-#else
+-RESERVEDMEM_OF_DECLARE(reserve_memory_test, "mediatek,consys-reserve-memory", reserve_memory_consys_fn);
+-#endif
++	struct device_node *node;
++	struct reserved_mem *rmem;
+ 
++	node = of_find_compatible_node(NULL, NULL, "mediatek,consys-reserve-memory");
++	rmem = node ? of_reserved_mem_lookup(node) : NULL;
++	of_node_put(node);
++	if (rmem)
++		gConEmiPhyBase = rmem->base;
++}
+ 
+ INT32 mtk_wcn_consys_hw_init(void)
+ {
+@@ -651,7 +634,7 @@ INT32 mtk_wcn_consys_hw_init(void)
+ 	INT32 i = 0;
+ 	struct device_node *node = NULL;
+ 
+-	node = of_find_compatible_node(NULL, NULL, "mediatek,mt7623-consys");
++	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6735-consys");
+ 	if (node) {
+ 		/* registers base address */
+ 		conn_reg.mcu_base = (SIZE_T) of_iomap(node, i);
+@@ -665,6 +648,7 @@ INT32 mtk_wcn_consys_hw_init(void)
+ 		WMT_PLAT_ERR_FUNC("[%s] can't find CONSYS compatible node\n", __func__);
+ 		return iRet;
+ 	}
++	consys_find_shared_memory();
+ 	if (gConEmiPhyBase) {
+ #if CONSYS_EMI_MPU_SETTING
+ 		/*set MPU for EMI share Memory */
+@@ -689,7 +673,7 @@ INT32 mtk_wcn_consys_hw_init(void)
+ 		addrPhy = addrPhy | 0x1000;
+ 
+ 		CONSYS_REG_WRITE(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET,
+-				 CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET) | addrPhy);
++				 (CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET) & ~0x1fff) | addrPhy);
+ 
+ 		WMT_PLAT_INFO_FUNC("CONSYS_EMI_MAPPING dump(0x%08x)\n",
+ 				   CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET));
+@@ -710,6 +694,9 @@ INT32 mtk_wcn_consys_hw_init(void)
+ 	} else {
+ 		WMT_PLAT_ERR_FUNC("consys emi memory address gConEmiPhyBase invalid\n");
+ 	}
++	/* the chip must not run without its memory: it would write anywhere */
++	if (iRet)
++		return iRet;
+ #ifdef CONFIG_MTK_HIBERNATION
+ 	WMT_PLAT_INFO_FUNC("register connsys restore cb for complying with IPOH function\n");
+ 	register_swsusp_restore_noirq_func(ID_M_CONNSYS, mtk_wcn_consys_hw_restore, NULL);
+@@ -759,7 +746,7 @@ struct device *wmt_plat_get_device(VOID)
+ }
+ EXPORT_SYMBOL(wmt_plat_get_device);
+ 
+-struct pinctrl *mtk_wcn_consys_get_pinctrl()
++struct pinctrl *mtk_wcn_consys_get_pinctrl(void)
+ {
+ 	return consys_pinctrl;
+ }
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/wmt_plat_alps.c
+similarity index 98%
+copy from drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c
+copy to drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/wmt_plat_alps.c
+index 9fbf2a254a..ca2235d3dd 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/mt6735/wmt_plat_alps.c
+@@ -345,16 +345,12 @@ INT32 wmt_plat_deinit(VOID)
+ 	INT32 iret = 0;
+ 	/* 2. unreg to cmb_stub */
+ 	iret = mtk_wcn_cmb_stub_unreg();
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling wmt wakelock deinit\n",__FUNCTION__,__LINE__);
+ 	/*3. wmt wakelock deinit */
+ #ifdef CFG_WMT_WAKELOCK_SUPPORT
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling wakeup_source_trash\n",__FUNCTION__,__LINE__);
+ 	wakeup_source_unregister(wmtWakeLock);
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling mutex_destroy\n",__FUNCTION__,__LINE__);
+ 	mutex_destroy(&gOsSLock);
+ 	WMT_PLAT_DBG_FUNC("destroy wmtWakeLock\n");
+ #endif
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling consys hw deinit\n",__FUNCTION__,__LINE__);
+ 
+ 	iret += mtk_wcn_consys_hw_deinit();
+ 
+@@ -477,7 +473,7 @@ INT32 wmt_plat_eirq_ctrl(ENUM_PIN_ID id, ENUM_PIN_STATE state)
+ 
+ 		if (PIN_STA_INIT == state) {
+ #ifdef CONFIG_OF
+-			node = of_find_compatible_node(NULL, NULL, "mediatek,mt7623-consys");
++			node = of_find_compatible_node(NULL, NULL, "mediatek,mt6735-consys");
+ 			if (node) {
+ 				bgf_irq_num = irq_of_parse_and_map(node, 0);
+ 				/* get the interrupt line behaviour */
+diff --git a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c b/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c
+index 9fbf2a254a..c3d3daeef5 100644
+--- a/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c
++++ b/drivers/misc/mediatek/connectivity/common/conn_soc/mt7623/wmt_plat_alps.c
+@@ -345,16 +345,16 @@ INT32 wmt_plat_deinit(VOID)
+ 	INT32 iret = 0;
+ 	/* 2. unreg to cmb_stub */
+ 	iret = mtk_wcn_cmb_stub_unreg();
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling wmt wakelock deinit\n",__FUNCTION__,__LINE__);
++pr_debug("DEBUG: Passed %s %d now calling wmt wakelock deinit\n",__FUNCTION__,__LINE__);
+ 	/*3. wmt wakelock deinit */
+ #ifdef CFG_WMT_WAKELOCK_SUPPORT
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling wakeup_source_trash\n",__FUNCTION__,__LINE__);
++pr_debug("DEBUG: Passed %s %d now calling wakeup_source_trash\n",__FUNCTION__,__LINE__);
+ 	wakeup_source_unregister(wmtWakeLock);
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling mutex_destroy\n",__FUNCTION__,__LINE__);
++pr_debug("DEBUG: Passed %s %d now calling mutex_destroy\n",__FUNCTION__,__LINE__);
+ 	mutex_destroy(&gOsSLock);
+ 	WMT_PLAT_DBG_FUNC("destroy wmtWakeLock\n");
+ #endif
+-printk(KERN_ALERT "DEBUG: Passed %s %d now calling consys hw deinit\n",__FUNCTION__,__LINE__);
++pr_debug("DEBUG: Passed %s %d now calling consys hw deinit\n",__FUNCTION__,__LINE__);
+ 
+ 	iret += mtk_wcn_consys_hw_deinit();
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/Makefile b/drivers/misc/mediatek/connectivity/wlan/gen2/Makefile
+index 5fa905ac16..96513c7c16 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/Makefile
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/Makefile
+@@ -69,7 +69,7 @@ MTK_SRAM_SIZE_OPTION=0
+ ifeq ($(CONFIG_ARCH_MT6755), y)
+     MTK_SRAM_SIZE_OPTION=2
+ endif
+-ifeq ($(CONFIG_ARCH_MT6735), y)
++ifeq ($(CONFIG_MTK_COMBO_CHIP_CONSYS_6735), y)
+     MTK_SRAM_SIZE_OPTION=1
+ endif
+ ifeq ($(CONFIG_ARCH_MT6735M), y)
+@@ -225,7 +225,7 @@ endif
+ 
+ #$(warning $(CONFIG_MACH_MT7623))
+ 
+-ifeq ($(MTK_PLATFORM), mt7623)
++ifneq ($(filter mt7623 mt6735,$(MTK_PLATFORM)),)
+ HIF_AHB_PDMA = $(HIF_DIR)mt8127/
+ endif
+ HIF_OBJS :=  $(HIF_DIR)arm.o \
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/include/config.h b/drivers/misc/mediatek/connectivity/wlan/gen2/include/config.h
+index fd1731cbd1..999b21a5fa 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/include/config.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/include/config.h
+@@ -923,8 +923,12 @@
+ #define CFG_FW_FILENAME             L"WIFI_RAM_CODE"
+ #define CFG_FW_FILENAME_E6          L"WIFI_RAM_CODE_E6"
+ #else
++#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6735
++#define CFG_FW_FILENAME             "mediatek/mt6735/WIFI_RAM_CODE_6735"
++#else
+ #define CFG_FW_FILENAME             "mediatek/mt7623/WIFI_RAM_CODE_7623"
+ #endif
++#endif
+ #ifndef LINUX
+ #define CFG_SUPPORT_CFG_FILE     0
+ #else
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_bow.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_bow.c
+index 4b5f99feff..69025aff08 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_bow.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_bow.c
+@@ -1127,7 +1127,7 @@ BOOLEAN kalInitBowDevice(IN P_GLUE_INFO_T prGlueInfo, IN const char *prDevName)
+ #if (MTK_WCN_HIF_SDIO == 0)
+ 		SET_NETDEV_DEV(prGlueInfo->rBowInfo.prDevHandler, prHif->Dev);
+ #endif
+-printk(KERN_ALERT "DEBUG: Passed %s %d devname:%s\n",__FUNCTION__,__LINE__,prDevName);
++pr_debug("DEBUG: Passed %s %d devname:%s\n",__FUNCTION__,__LINE__,prDevName);
+ 		register_netdev(prGlueInfo->rBowInfo.prDevHandler);
+ 		/* 2. net device initialize */
+ 		netif_carrier_off(prGlueInfo->rBowInfo.prDevHandler);
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c
+index 3a3683f926..90dc92c019 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c
+@@ -176,7 +176,7 @@ mtk_cfg80211_add_key(struct wiphy *wiphy,
+ 		     int link_id,
+ 		     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-		     enum nl80211_key_type type,
++		     bool pairwise,
+ #else
+ 		     bool pairwise,
+ #endif
+@@ -266,7 +266,7 @@ mtk_cfg80211_get_key(struct wiphy *wiphy,
+ 		     int link_id,
+ 		     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-		     enum nl80211_key_type type,
++		     bool pairwise,
+ #else
+ 		     bool pairwise,
+ #endif
+@@ -302,7 +302,7 @@ int mtk_cfg80211_del_key(struct wiphy *wiphy,
+ #endif
+ 			 int link_id, u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			 enum nl80211_key_type type,
++			 bool pairwise,
+ #else
+ 			 bool pairwise,
+ #endif
+@@ -1495,7 +1495,7 @@ void mtk_cfg80211_update_mgmt_frame_register(IN struct wiphy *wiphy,
+ 		}
+ */
+ 
+-		printk(KERN_ALERT "DEBUG: Passed %s %d frame-filter:0x%x \n",__FUNCTION__,__LINE__,prGlueInfo->u4OsMgmtFrameFilter);
++		pr_debug("DEBUG: Passed %s %d frame-filter:0x%x \n",__FUNCTION__,__LINE__,prGlueInfo->u4OsMgmtFrameFilter);
+ 
+ 		if (prGlueInfo->prAdapter != NULL) {
+ 			/* prGlueInfo->ulFlag |= GLUE_FLAG_FRAME_FILTER_AIS; */
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c
+index 651a157540..37b1e90708 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c
+@@ -2261,7 +2261,7 @@ static INT_32 wlanNetRegister(struct wireless_dev *prWdev)
+ //struct net_device *alloc_netdev_mqs( /net/core/dev.c )
+ //netdev name is done register_netdevice with dev_get_valid_name => __dev_alloc_name (return int) and written to dev->name
+ //https://elixir.bootlin.com/linux/latest/source/net/core/dev.c#L1197
+-printk(KERN_ALERT "DEBUG: Passed %s %d devname:%s\n",__FUNCTION__,__LINE__,prWdev->netdev->name);//wlan%s
++pr_debug("DEBUG: Passed %s %d devname:%s\n",__FUNCTION__,__LINE__,prWdev->netdev->name);//wlan%s
+ 		if (register_netdev(prWdev->netdev) < 0) {
+ 			DBGLOG(INIT, ERROR, "wlanNetRegister: net_device context is not registered.\n");
+ 
+@@ -2270,7 +2270,7 @@ printk(KERN_ALERT "DEBUG: Passed %s %d devname:%s\n",__FUNCTION__,__LINE__,prWde
+ 			i4DevIdx = -1;
+ 			break;
+ 		} else
+-			printk(KERN_ALERT "DEBUG: Passed %s %d devname:%s (need to be used everywhere \"wlan0\" is used)\n",__FUNCTION__,__LINE__,prWdev->netdev->name); //wlan0, driver->name causes null pointer dereference
++			pr_debug("DEBUG: Passed %s %d devname:%s (need to be used everywhere \"wlan0\" is used)\n",__FUNCTION__,__LINE__,prWdev->netdev->name); //wlan0, driver->name causes null pointer dereference
+ #endif
+ 		if (i4DevIdx != -1)
+ 			prGlueInfo->fgIsRegistered = TRUE;
+@@ -3449,15 +3449,6 @@ static int initWlan(void)
+ 		return ret;
+ 	}
+ 
+-#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_7623
+-	ret = mtk_wcn_wmt_set_btif_hif();
+-	if (ret) {
+-		DBGLOG(INIT, ERROR, "WMT BTIF HIF setup failed: %d\n", ret);
+-		return ret;
+-	}
+-	DBGLOG(INIT, INFO, "WMT configured for BTIF HIF\n");
+-#endif
+-
+ 	/* memory pre-allocation */
+ 	kalInitIOBuffer();
+ 	procInitFs();
+@@ -3465,6 +3456,7 @@ static int initWlan(void)
+ 	ret = ((glRegisterBus(wlanProbe, wlanRemove) == WLAN_STATUS_SUCCESS) ? 0 : -EIO);
+ 
+ 	if (ret == -EIO) {
++		procUninitProcFs();
+ 		kalUninitIOBuffer();
+ 		return ret;
+ 	}
+@@ -3478,6 +3470,7 @@ static int initWlan(void)
+ #if CFG_CHIP_RESET_SUPPORT
+ 		glResetUninit();
+ #endif
++		procUninitProcFs();
+ 		kalUninitIOBuffer();
+ 		return -EIO;
+ 	}
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c
+index 9157b5661c..48dbaf3547 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c
+@@ -164,7 +164,7 @@ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+ 			     int link_id,
+ 			     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			     enum nl80211_key_type type,
++			     bool pairwise,
+ #else
+ 			     bool pairwise,
+ #endif
+@@ -234,7 +234,7 @@ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+ 			     int link_id,
+ 			     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			     enum nl80211_key_type type,
++			     bool pairwise,
+ #else
+ 			     bool pairwise,
+ #endif
+@@ -260,7 +260,7 @@ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+ #endif
+ 			     int link_id, u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			     enum nl80211_key_type type,
++			     bool pairwise,
+ #else
+ 			     bool pairwise,
+ #endif
+@@ -1517,7 +1517,7 @@ void mtk_p2p_cfg80211_update_mgmt_frame_register(IN struct wiphy *wiphy,
+ 			prGlueInfo->u4OsMgmtFrameFilter &= ~PARAM_PACKET_FILTER_ACTION_FRAME;
+ 		}
+ 
+-		//printk(KERN_ALERT "DEBUG: Passed %s %d frame-filter:0x%x \n",__FUNCTION__,__LINE__,prGlueInfo->u4OsMgmtFrameFilter);
++		//pr_debug("DEBUG: Passed %s %d frame-filter:0x%x \n",__FUNCTION__,__LINE__,prGlueInfo->u4OsMgmtFrameFilter);
+ 
+ 		if ((prGlueInfo->prAdapter != NULL) && (prGlueInfo->prAdapter->fgIsP2PRegistered == TRUE)) {
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/ahb.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/ahb.c
+index 10245c0ccb..abec80bdfc 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/ahb.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/ahb.c
+@@ -309,8 +309,10 @@ static struct miscdevice MtkAhbDriver = {
+ static const struct of_device_id apwifi_of_ids[] = {
+ 	{.compatible = "mediatek,wifi", .data = (void *)0},
+ 	{.compatible = "mediatek,mt7623-wifi", .data = (void *)0x7623},
++	{.compatible = "mediatek,mt6735-wifi", .data = (void *)0x6735},
+ 	{}
+ };
++MODULE_DEVICE_TABLE(of, apwifi_of_ids);
+ #endif
+ 
+ struct platform_driver MtkPltmAhb_driver = {
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/mt8127/ahb_pdma.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/mt8127/ahb_pdma.c
+index 94cc05ba32..92ed26d10d 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/mt8127/ahb_pdma.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/hif/ahb/mt8127/ahb_pdma.c
+@@ -180,7 +180,11 @@ VOID HifPdmaInit(GL_HIF_INFO_T *HifInfo)
+ 	/* IO remap PDMA register memory */
+ #ifdef AP_DMA_HIF_BASE
+ #undef AP_DMA_HIF_BASE
++#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6735
++#define AP_DMA_HIF_BASE		0x11000080
++#else
+ #define AP_DMA_HIF_BASE		0x11000180
++#endif
+ #endif
+ 	HifInfo->DmaRegBaseAddr = ioremap(AP_DMA_HIF_BASE, AP_DMA_HIF_0_LENGTH);
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h
+index b6b45042b5..37971a2032 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h
+@@ -232,7 +232,7 @@ mtk_cfg80211_add_key(struct wiphy *wiphy,
+ 		     int link_id,
+ 		     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-		     enum nl80211_key_type type,
++		     bool pairwise,
+ #else
+ 		     bool pairwise,
+ #endif
+@@ -248,7 +248,7 @@ mtk_cfg80211_get_key(struct wiphy *wiphy,
+ 		     int link_id,
+ 		     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-		     enum nl80211_key_type type,
++		     bool pairwise,
+ #else
+ 		     bool pairwise,
+ #endif
+@@ -263,7 +263,7 @@ int mtk_cfg80211_del_key(struct wiphy *wiphy,
+ #endif
+ 			 int link_id, u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			 enum nl80211_key_type type,
++			 bool pairwise,
+ #else
+ 			 bool pairwise,
+ #endif
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_p2p_ioctl.h b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_p2p_ioctl.h
+index 74b0268db6..b162d9aba5 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_p2p_ioctl.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_p2p_ioctl.h
+@@ -492,7 +492,7 @@ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+ 			     int link_id,
+ 			     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			     enum nl80211_key_type type,
++			     bool pairwise,
+ #else
+ 			     bool pairwise,
+ #endif
+@@ -507,7 +507,7 @@ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+ 			     int link_id,
+ 			     u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			     enum nl80211_key_type type,
++			     bool pairwise,
+ #else
+ 			     bool pairwise,
+ #endif
+@@ -522,7 +522,7 @@ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+ #endif
+ 			     int link_id, u8 key_index,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+-			     enum nl80211_key_type type,
++			     bool pairwise,
+ #else
+ 			     bool pairwise,
+ #endif
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c
+index 132cde2c2e..4816a9df52 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c
+@@ -121,7 +121,11 @@
+ *                              C O N S T A N T S
+ ********************************************************************************
+ */
++#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6735
++#define WIFI_NVRAM_FILE_NAME   "/lib/firmware/mediatek/mt6735/nvram/WIFI"
++#else
+ #define WIFI_NVRAM_FILE_NAME   "/etc/firmware/nvram/WIFI"
++#endif
+ #define WIFI_NVRAM_CUSTOM_NAME "/etc/firmware/nvram/WIFI_CUSTOM"
+ 
+ /*******************************************************************************
+diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
+index 282de9ef4e..396d1096ca 100644
+--- a/drivers/mmc/host/mtk-sd.c
++++ b/drivers/mmc/host/mtk-sd.c
+@@ -254,6 +254,7 @@
+ /* MSDC_PATCH_BIT1 mask */
+ #define MSDC_PB1_WRDAT_CRC_TACNTR GENMASK(2, 0)     /* RW */
+ #define MSDC_PATCH_BIT1_CMDTA     GENMASK(5, 3)     /* RW */
++#define MSDC_PB1_GET_BUSY_MARGIN  BIT(6)    /* RW */
+ #define MSDC_PB1_BUSY_CHECK_SEL   BIT(7)    /* RW */
+ #define MSDC_PATCH_BIT1_STOP_DLY  GENMASK(11, 8)    /* RW */
+ #define MSDC_PB1_DDR_CMD_FIX_SEL  BIT(14)           /* RW */
+@@ -446,6 +447,7 @@ struct mtk_mmc_compatible {
+ 	u8 pop_en_cnt;
+ 	bool enhance_rx;
+ 	bool support_64g;
++	bool eco_mt6735m;	/* fixed settings of the MT6735M/MT6737M */
+ 	bool use_internal_cd;
+ 	bool support_new_tx;
+ 	bool support_new_rx;
+@@ -566,6 +568,24 @@ static const struct mtk_mmc_compatible mt6735_compat = {
+ 	.support_64g = true,
+ };
+ 
++/*
++ * The small MT6735M/MT6737M has the input delay selection of the older chips
++ * (one bit for all lines) in place of the separate ones for CMD and DAT.
++ */
++static const struct mtk_mmc_compatible mt6735m_compat = {
++	.clk_div_bits = 12,
++	.recheck_sdio_irq = false,
++	.hs400_tune = false,
++	.pad_tune_reg = MSDC_PAD_TUNE0,
++	.async_fifo = false,
++	.data_tune = false,
++	.busy_check = false,
++	.stop_clk_fix = false,
++	.enhance_rx = false,
++	.support_64g = true,
++	.eco_mt6735m = true,
++};
++
+ static const struct mtk_mmc_compatible mt6779_compat = {
+ 	.clk_div_bits = 12,
+ 	.recheck_sdio_irq = false,
+@@ -729,6 +749,7 @@ static const struct of_device_id msdc_of_ids[] = {
+ 	{ .compatible = "mediatek,mt2701-mmc", .data = &mt2701_compat},
+ 	{ .compatible = "mediatek,mt2712-mmc", .data = &mt2712_compat},
+ 	{ .compatible = "mediatek,mt6735-mmc", .data = &mt6735_compat},
++	{ .compatible = "mediatek,mt6735m-mmc", .data = &mt6735m_compat},
+ 	{ .compatible = "mediatek,mt6779-mmc", .data = &mt6779_compat},
+ 	{ .compatible = "mediatek,mt6795-mmc", .data = &mt6795_compat},
+ 	{ .compatible = "mediatek,mt7620-mmc", .data = &mt7620_compat},
+@@ -2025,13 +2046,29 @@ static void msdc_init_hw(struct msdc_host *host)
+ 		}
+ 	}
+ 
++	if (host->dev_comp->eco_mt6735m) {
++		/* Same timeout, but CMD response and CRC status not from the FIFO */
++		pb2_val |= FIELD_PREP(MSDC_PB2_RESPWAIT, 3);
++		pb2_val |= MSDC_PATCH_BIT2_CFGRESP;
++		pb2_val &= ~MSDC_PATCH_BIT2_CFGCRCSTS;
++
++		/* Clock without delay, margin for the busy signal, no single bursts */
++		sdr_clr_bits(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL);
++		pb1_val |= MSDC_PB1_GET_BUSY_MARGIN;
++		pb1_val &= ~(MSDC_PB1_DDR_CMD_FIX_SEL | MSDC_PB1_SINGLE_BURST);
++	}
++
+ 	if (host->dev_comp->support_64g)
+ 		pb2_val |= MSDC_PB2_SUPPORT_64G;
+ 
+ 	/* Patch Bit 1/2 setup is done: pull the trigger! */
+ 	writel(pb1_val, host->base + MSDC_PATCH_BIT1);
+ 	writel(pb2_val, host->base + MSDC_PATCH_BIT2);
+-	sdr_set_bits(host->base + EMMC50_CFG0, EMMC50_CFG_CFCSTS_SEL);
++	/* The MT6735M takes the CRC status from this path in HS400 mode only */
++	if (host->dev_comp->eco_mt6735m)
++		sdr_clr_bits(host->base + EMMC50_CFG0, EMMC50_CFG_CFCSTS_SEL);
++	else
++		sdr_set_bits(host->base + EMMC50_CFG0, EMMC50_CFG_CFCSTS_SEL);
+ 
+ 	if (host->dev_comp->data_tune) {
+ 		if (host->top_base) {
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index b89ef40df7..a4a73182ce 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -38,6 +38,13 @@ config APM_POWER
+ config ADC_BATTERY_HELPER
+ 	tristate
+ 
++config BATTERY_MT6328
++	tristate "Battery on the MediaTek MT6328 PMIC"
++	depends on MFD_MT6397 && OF
++	help
++	  Say Y here to show the charge level, voltage and current of a battery
++	  measured by the MediaTek MT6328 PMIC.
++
+ config GENERIC_ADC_BATTERY
+ 	tristate "Generic battery support using IIO"
+ 	depends on IIO
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index f3c0d1006c..1e41156479 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -9,6 +9,7 @@ obj-$(CONFIG_POWER_SUPPLY)	+= power_supply.o
+ obj-$(CONFIG_POWER_SUPPLY_HWMON) += power_supply_hwmon.o
+ obj-$(CONFIG_ADC_BATTERY_HELPER) += adc-battery-helper.o
+ obj-$(CONFIG_GENERIC_ADC_BATTERY)	+= generic-adc-battery.o
++obj-$(CONFIG_BATTERY_MT6328)	+= mt6328-battery.o
+ 
+ obj-$(CONFIG_APM_POWER)		+= apm_power.o
+ obj-$(CONFIG_AXP20X_POWER)	+= axp20x_usb_power.o
+diff --git a/drivers/power/supply/mt6328-battery.c b/drivers/power/supply/mt6328-battery.c
+new file mode 100644
+index 0000000000..2857cafb8f
+--- /dev/null
++++ b/drivers/power/supply/mt6328-battery.c
+@@ -0,0 +1,341 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Battery connected to the MediaTek MT6328 PMIC
++ *
++ * The PMIC measures the battery voltage (AUXADC) and the current through a
++ * sense resistor (FGADC). The charge level comes from the open circuit voltage
++ * that follows from both.
++ */
++
++#include <linux/devm-helpers.h>
++#include <linux/math64.h>
++#include <linux/mfd/mt6328/registers.h>
++#include <linux/mfd/mt6397/core.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++
++/* MT6328_AUXADC_ADC23: battery voltage, requested by the application processor */
++#define ADC_RDY			BIT(15)
++#define ADC_OUT_MASK		GENMASK(14, 0)
++#define ADC_RQST_CH0		BIT(0)
++#define ADC_CK_AON		BIT(15)		/* AUXADC_CON0 */
++#define ADC_VBUF_EN		BIT(7)		/* AUXADC_CON12 */
++#define CLKSQ_EN_AUX_AP		BIT(8)		/* TOP_CLKSQ */
++
++#define FGADC_CK_PDN		GENMASK(3, 2)	/* TOP_CKPDN_CON2 */
++#define FGADC_CMD_MASK		GENMASK(15, 8)
++#define FGADC_CMD_RESET		0x7100
++#define FGADC_CMD_READ		0x0200
++#define FGADC_CMD_CLEAR		0x0800
++#define FGADC_LATCHDATA_ST	BIT(10)
++#define FGADC_MODE_MASK		GENMASK(7, 0)
++#define FGADC_OSR_MASK		GENMASK(3, 0)	/* FGADC_CON11 */
++
++#define CHR_CON0_CHRDET		BIT(5)
++
++/* 158.122 uA for each step with a sense resistor of 20 mOhm */
++#define FGADC_STEP_NA		158122
++#define FGADC_BASE_UOHM		20000
++
++#define POLL_INTERVAL		(10 * HZ)
++#define EMPTY_UV		3300000
++
++struct mt6328_battery {
++	struct device *dev;
++	struct regmap *regmap;
++	struct power_supply *psy;
++	struct power_supply_battery_info *info;
++	struct delayed_work work;
++	struct mutex lock;	/* one measurement at a time */
++	u32 sense_uohm;
++
++	int voltage_uv;
++	int current_ua;		/* > 0: charging */
++	int ocv_uv;		/* smoothed */
++	int capacity;
++	int status;
++	int empty_count;
++};
++
++static int mt6328_battery_read_voltage(struct mt6328_battery *bat, int *uv)
++{
++	unsigned int val;
++	int ret;
++
++	ret = regmap_write(bat->regmap, MT6328_AUXADC_RQST0_SET, ADC_RQST_CH0);
++	if (ret)
++		return ret;
++
++	fsleep(100);
++	ret = regmap_read_poll_timeout(bat->regmap, MT6328_AUXADC_ADC23, val,
++				       val & ADC_RDY, 1000, 100000);
++	if (ret)
++		return ret;
++
++	/* 15 bits, 1.8 V full scale behind a 3:1 divider */
++	*uv = div_u64((u64)(val & ADC_OUT_MASK) * 3 * 1800000, 32768);
++	return 0;
++}
++
++static int mt6328_battery_read_current(struct mt6328_battery *bat, int *ua)
++{
++	unsigned int val, raw;
++	int ret;
++
++	regmap_update_bits(bat->regmap, MT6328_FGADC_CON0, FGADC_CMD_MASK, FGADC_CMD_READ);
++	ret = regmap_read_poll_timeout(bat->regmap, MT6328_FGADC_CON0, val,
++				       val & FGADC_LATCHDATA_ST, 100, 50000);
++	if (!ret)
++		ret = regmap_read(bat->regmap, MT6328_FGADC_CON7, &raw);
++
++	regmap_update_bits(bat->regmap, MT6328_FGADC_CON0, FGADC_CMD_MASK, FGADC_CMD_CLEAR);
++	regmap_read_poll_timeout(bat->regmap, MT6328_FGADC_CON0, val,
++				 !(val & FGADC_LATCHDATA_ST), 100, 50000);
++	regmap_update_bits(bat->regmap, MT6328_FGADC_CON0, FGADC_CMD_MASK, 0);
++	if (ret)
++		return ret;
++
++	*ua = div_s64(div_s64((s64)(s16)raw * FGADC_STEP_NA * FGADC_BASE_UOHM,
++			      bat->sense_uohm), 1000);
++	return 0;
++}
++
++static bool mt6328_battery_usb_present(struct mt6328_battery *bat)
++{
++	unsigned int val;
++
++	return !regmap_read(bat->regmap, MT6328_CHR_CON0, &val) && (val & CHR_CON0_CHRDET);
++}
++
++static void mt6328_battery_update(struct mt6328_battery *bat, bool first)
++{
++	int ocv, capacity, status, uv, ua;
++	bool usb;
++
++	guard(mutex)(&bat->lock);
++
++	if (mt6328_battery_read_voltage(bat, &uv) || mt6328_battery_read_current(bat, &ua)) {
++		dev_warn_ratelimited(bat->dev, "measurement failed\n");
++		return;
++	}
++	bat->voltage_uv = uv;
++	bat->current_ua = ua;
++
++	ocv = uv - div_s64((s64)ua * bat->info->factory_internal_resistance_uohm, 1000000);
++	bat->ocv_uv = first ? ocv : bat->ocv_uv + (ocv - bat->ocv_uv) / 8;
++	capacity = clamp(power_supply_batinfo_ocv2cap(bat->info, bat->ocv_uv, 25), 0, 100);
++
++	usb = mt6328_battery_usb_present(bat);
++	if (usb && ua > 20000)
++		status = POWER_SUPPLY_STATUS_CHARGING;
++	else if (usb && capacity >= 95)
++		status = POWER_SUPPLY_STATUS_FULL;
++	else if (usb && ua > -20000)
++		status = POWER_SUPPLY_STATUS_NOT_CHARGING;
++	else
++		status = POWER_SUPPLY_STATUS_DISCHARGING;
++
++	if (!first) {
++		/* do not let noise move the level against the current */
++		if (status == POWER_SUPPLY_STATUS_DISCHARGING)
++			capacity = min(capacity, bat->capacity);
++		else if (status == POWER_SUPPLY_STATUS_CHARGING)
++			capacity = max(capacity, bat->capacity);
++	}
++
++	/* the system should switch itself off before the PMIC does */
++	bat->empty_count = (!usb && uv < EMPTY_UV) ? bat->empty_count + 1 : 0;
++	if (bat->empty_count >= 3)
++		capacity = 0;
++
++	if (capacity != bat->capacity || status != bat->status) {
++		bat->capacity = capacity;
++		bat->status = status;
++		if (bat->psy)
++			power_supply_changed(bat->psy);
++	}
++}
++
++static void mt6328_battery_work(struct work_struct *work)
++{
++	struct mt6328_battery *bat = container_of(work, struct mt6328_battery, work.work);
++
++	mt6328_battery_update(bat, false);
++	queue_delayed_work(system_freezable_power_efficient_wq, &bat->work, POLL_INTERVAL);
++}
++
++static void mt6328_battery_external_power_changed(struct power_supply *psy)
++{
++	struct mt6328_battery *bat = power_supply_get_drvdata(psy);
++
++	mod_delayed_work(system_freezable_power_efficient_wq, &bat->work, HZ);
++}
++
++static const enum power_supply_property mt6328_battery_props[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_TECHNOLOGY,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_OCV,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
++	POWER_SUPPLY_PROP_CHARGE_FULL,
++	POWER_SUPPLY_PROP_CHARGE_NOW,
++	POWER_SUPPLY_PROP_SCOPE,
++};
++
++static int mt6328_battery_get_property(struct power_supply *psy,
++				       enum power_supply_property psp,
++				       union power_supply_propval *val)
++{
++	struct mt6328_battery *bat = power_supply_get_drvdata(psy);
++
++	if (!bat->info)
++		return -ENODATA;
++
++	guard(mutex)(&bat->lock);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_STATUS:
++		val->intval = bat->status;
++		return 0;
++	case POWER_SUPPLY_PROP_PRESENT:
++		val->intval = 1;
++		return 0;
++	case POWER_SUPPLY_PROP_TECHNOLOGY:
++		val->intval = bat->info->technology;
++		return 0;
++	case POWER_SUPPLY_PROP_CAPACITY:
++		val->intval = bat->capacity;
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		return mt6328_battery_read_voltage(bat, &val->intval);
++	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
++		val->intval = bat->ocv_uv;
++		return 0;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		return mt6328_battery_read_current(bat, &val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
++	case POWER_SUPPLY_PROP_CHARGE_FULL:
++		val->intval = bat->info->charge_full_design_uah;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_NOW:
++		val->intval = bat->info->charge_full_design_uah / 100 * bat->capacity;
++		return 0;
++	case POWER_SUPPLY_PROP_SCOPE:
++		val->intval = POWER_SUPPLY_SCOPE_SYSTEM;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct power_supply_desc mt6328_battery_desc = {
++	.name = "mt6328-battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = mt6328_battery_props,
++	.num_properties = ARRAY_SIZE(mt6328_battery_props),
++	.get_property = mt6328_battery_get_property,
++	.external_power_changed = mt6328_battery_external_power_changed,
++};
++
++static int mt6328_battery_hw_init(struct mt6328_battery *bat)
++{
++	const struct reg_sequence init[] = {
++		{ MT6328_FGADC_CON0, 0x0028 },
++		{ MT6328_FGADC_CON0, 0x0029 },	/* current mode, self calibration */
++	};
++	int ret;
++
++	regmap_set_bits(bat->regmap, MT6328_AUXADC_CON0, ADC_CK_AON);
++	regmap_set_bits(bat->regmap, MT6328_AUXADC_CON12, ADC_VBUF_EN);
++	regmap_set_bits(bat->regmap, MT6328_TOP_CLKSQ, CLKSQ_EN_AUX_AP);
++	regmap_clear_bits(bat->regmap, MT6328_TOP_CKPDN_CON2, FGADC_CK_PDN);
++
++	for (int i = 0; i < ARRAY_SIZE(init); i++) {
++		ret = regmap_update_bits(bat->regmap, init[i].reg, FGADC_MODE_MASK, init[i].def);
++		if (ret)
++			return ret;
++	}
++	regmap_update_bits(bat->regmap, MT6328_FGADC_CON0, FGADC_CMD_MASK, FGADC_CMD_RESET);
++	ret = regmap_update_bits(bat->regmap, MT6328_FGADC_CON11, FGADC_OSR_MASK, 0x8);
++	fsleep(500000);		/* first conversion */
++
++	return ret;
++}
++
++static int mt6328_battery_probe(struct platform_device *pdev)
++{
++	struct mt6397_chip *pmic = dev_get_drvdata(pdev->dev.parent);
++	struct power_supply_config cfg = {};
++	struct device *dev = &pdev->dev;
++	struct mt6328_battery *bat;
++	int ret;
++
++	bat = devm_kzalloc(dev, sizeof(*bat), GFP_KERNEL);
++	if (!bat)
++		return -ENOMEM;
++
++	bat->dev = dev;
++	bat->regmap = pmic->regmap;
++	bat->status = POWER_SUPPLY_STATUS_UNKNOWN;
++	bat->sense_uohm = 10000;
++	device_property_read_u32(dev, "shunt-resistor-micro-ohms", &bat->sense_uohm);
++	if (!bat->sense_uohm)
++		return -EINVAL;
++
++	ret = devm_mutex_init(dev, &bat->lock);
++	if (ret)
++		return ret;
++
++	ret = mt6328_battery_hw_init(bat);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot start the measurement\n");
++
++	cfg.drv_data = bat;
++	cfg.fwnode = dev_fwnode(dev);
++	bat->psy = devm_power_supply_register(dev, &mt6328_battery_desc, &cfg);
++	if (IS_ERR(bat->psy))
++		return dev_err_probe(dev, PTR_ERR(bat->psy), "cannot register\n");
++
++	ret = power_supply_get_battery_info(bat->psy, &bat->info);
++	if (ret)
++		return dev_err_probe(dev, ret, "no battery data\n");
++	if (!bat->info->ocv_table[0] || bat->info->factory_internal_resistance_uohm < 0)
++		return dev_err_probe(dev, -EINVAL, "battery data is incomplete\n");
++
++	mt6328_battery_update(bat, true);
++
++	ret = devm_delayed_work_autocancel(dev, &bat->work, mt6328_battery_work);
++	if (ret)
++		return ret;
++	queue_delayed_work(system_freezable_power_efficient_wq, &bat->work, HZ);
++
++	dev_info(dev, "%d %%, %d mV, %d mA\n", bat->capacity, bat->voltage_uv / 1000,
++		 bat->current_ua / 1000);
++	return 0;
++}
++
++static const struct of_device_id mt6328_battery_of_match[] = {
++	{ .compatible = "mediatek,mt6328-battery" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6328_battery_of_match);
++
++static struct platform_driver mt6328_battery_driver = {
++	.driver = {
++		.name = "mt6328-battery",
++		.of_match_table = mt6328_battery_of_match,
++	},
++	.probe = mt6328_battery_probe,
++};
++module_platform_driver(mt6328_battery_driver);
++
++MODULE_DESCRIPTION("Battery on the MediaTek MT6328 PMIC");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/regulator/mt6328-regulator.c b/drivers/regulator/mt6328-regulator.c
+index f4540d526c..48ff746320 100644
+--- a/drivers/regulator/mt6328-regulator.c
++++ b/drivers/regulator/mt6328-regulator.c
+@@ -241,7 +241,7 @@ static const unsigned int ldo_volt_table14[] = {
+ };
+ 
+ static const struct linear_range ldo_volt_range1[] = {
+-	REGULATOR_LINEAR_RANGE(700000, 0, 0x7f, 6250)
++	REGULATOR_LINEAR_RANGE(600000, 0, 0x7f, 6250)
+ };
+ 
+ static int mt6328_get_status(struct regulator_dev *rdev)
+@@ -358,7 +358,7 @@ static struct mt6328_regulator_info mt6328_regulators[] = {
+ 	MT6328_BUCK("buck_vpa", VPA, 500000, 3650000, 50000, buck_volt_range1, MT6328_VPA_CON9,
+ 		    MT6328_VPA_CON11, 0x3f, MT6328_VPA_CON12, MT6328_VPA_CON7),
+ 	MT6328_BUCK("buck_vproc", VPROC, 600000, 1393750, 6250, buck_volt_range2, MT6328_VPROC_CON9,
+-		    MT6328_VPA_CON11, 0x7f, MT6328_VPROC_CON12, MT6328_VPROC_CON7),
++		    MT6328_VPROC_CON11, 0x7f, MT6328_VPROC_CON12, MT6328_VPROC_CON7),
+ 	MT6328_BUCK("buck_vcore1", VCORE1, 600000, 1393750, 6250, buck_volt_range2,
+ 		    MT6328_VCORE1_CON9, MT6328_VCORE1_CON11, 0x7f, MT6328_VCORE1_CON12,
+ 		    MT6328_VCORE1_CON7),
+@@ -420,8 +420,8 @@ static struct mt6328_regulator_info mt6328_regulators[] = {
+ 			 MT6328_SLDO_ANA_CON7, 0x30, MT6328_VCAMIO_CON0, BIT(0)),
+ 	MT6328_LDO_TABLE("ldo_vcamio", VCAMIO, ldo_volt_table13, MT6328_VCAMIO_CON0, 1,
+ 			 MT6328_SLDO_ANA_CON7, 0x30, MT6328_VCAMIO_CON0, BIT(0)),
+-	MT6328_LDO_RANGE("ldo_vsram", VSRAM, 700000, 1493750, 6250, ldo_volt_range1,
+-			 MT6328_VSRAM_CON9, 1, MT6328_SLDO_ANA_CON9, 0x7f, MT6328_LDO_VSRAM_CON0,
++	MT6328_LDO_RANGE("ldo_vsram", VSRAM, 600000, 1393750, 6250, ldo_volt_range1,
++			 MT6328_LDO_VSRAM_CON0, 1, MT6328_SLDO_ANA_CON9, 0x7f, MT6328_LDO_VSRAM_CON0,
+ 			 BIT(0)),
+ 	MT6328_LDO_TABLE("ldo_vm", VM, ldo_volt_table14, MT6328_VM_CON0, 1, MT6328_SLDO_ANA_CON0,
+ 			 0x3, MT6328_VM_CON0, BIT(0)),
+diff --git a/drivers/rtc/rtc-mt6397.c b/drivers/rtc/rtc-mt6397.c
+index 2dab5b862d..aa55a3ce47 100644
+--- a/drivers/rtc/rtc-mt6397.c
++++ b/drivers/rtc/rtc-mt6397.c
+@@ -76,7 +76,7 @@ static int __mtk_rtc_read_time(struct mt6397_rtc *rtc,
+ 	tm->tm_mday = data[RTC_OFFSET_DOM];
+ 	tm->tm_wday = data[RTC_OFFSET_DOW];
+ 	tm->tm_mon = data[RTC_OFFSET_MTH] & RTC_TC_MTH_MASK;
+-	tm->tm_year = data[RTC_OFFSET_YEAR];
++	tm->tm_year = data[RTC_OFFSET_YEAR] + rtc->data->base_year;
+ 
+ 	ret = regmap_read(rtc->regmap, rtc->addr_base + RTC_TC_SEC, sec);
+ exit:
+@@ -118,7 +118,7 @@ static int mtk_rtc_set_time(struct device *dev, struct rtc_time *tm)
+ 	data[RTC_OFFSET_DOM] = tm->tm_mday;
+ 	data[RTC_OFFSET_DOW] = tm->tm_wday;
+ 	data[RTC_OFFSET_MTH] = tm->tm_mon;
+-	data[RTC_OFFSET_YEAR] = tm->tm_year;
++	data[RTC_OFFSET_YEAR] = tm->tm_year - rtc->data->base_year;
+ 
+ 	mutex_lock(&rtc->lock);
+ 	ret = regmap_bulk_write(rtc->regmap, rtc->addr_base + RTC_TC_SEC,
+@@ -164,7 +164,7 @@ static int mtk_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alm)
+ 	tm->tm_hour = data[RTC_OFFSET_HOUR] & RTC_AL_HOU_MASK;
+ 	tm->tm_mday = data[RTC_OFFSET_DOM] & RTC_AL_DOM_MASK;
+ 	tm->tm_mon = data[RTC_OFFSET_MTH] & RTC_AL_MTH_MASK;
+-	tm->tm_year = data[RTC_OFFSET_YEAR] & RTC_AL_YEA_MASK;
++	tm->tm_year = (data[RTC_OFFSET_YEAR] & RTC_AL_YEA_MASK) + rtc->data->base_year;
+ 
+ 	tm->tm_mon--;
+ 
+@@ -200,7 +200,7 @@ static int mtk_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alm)
+ 	data[RTC_OFFSET_MTH] = ((data[RTC_OFFSET_MTH] & ~(RTC_AL_MTH_MASK)) |
+ 				(tm->tm_mon & RTC_AL_MTH_MASK));
+ 	data[RTC_OFFSET_YEAR] = ((data[RTC_OFFSET_YEAR] & ~(RTC_AL_YEA_MASK)) |
+-				(tm->tm_year & RTC_AL_YEA_MASK));
++				((tm->tm_year - rtc->data->base_year) & RTC_AL_YEA_MASK));
+ 
+ 	if (alm->enabled) {
+ 		ret = regmap_bulk_write(rtc->regmap,
+@@ -243,6 +243,24 @@ static const struct rtc_class_ops mtk_rtc_ops = {
+ 	.set_alarm  = mtk_rtc_set_alarm,
+ };
+ 
++/*
++ * The bootloader looks at some bits of a register that keeps its value to
++ * decide what to start. The magic numbers in the device tree are these bits.
++ */
++static int mtk_rtc_reboot_mode_write(struct reboot_mode_driver *reboot, unsigned int magic)
++{
++	struct mt6397_rtc *rtc = container_of(reboot, struct mt6397_rtc, reboot_mode);
++	int ret;
++
++	mutex_lock(&rtc->lock);
++	ret = regmap_set_bits(rtc->regmap, rtc->addr_base + RTC_PDN1, magic);
++	if (!ret)
++		ret = mtk_rtc_write_trigger(rtc);
++	mutex_unlock(&rtc->lock);
++
++	return ret;
++}
++
+ static int mtk_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct resource *res;
+@@ -288,12 +306,32 @@ static int mtk_rtc_probe(struct platform_device *pdev)
+ 	device_init_wakeup(&pdev->dev, true);
+ 
+ 	rtc->rtc_dev->ops = &mtk_rtc_ops;
+-	rtc->rtc_dev->range_min = RTC_TIMESTAMP_BEGIN_1900;
+-	rtc->rtc_dev->range_max = mktime64(2027, 12, 31, 23, 59, 59);
+-	rtc->rtc_dev->start_secs = mktime64(1968, 1, 2, 0, 0, 0);
+-	rtc->rtc_dev->set_start_time = true;
++	if (rtc->data->base_year) {
++		/* counts from the same year as Android, so both agree on the date */
++		int year = 1900 + rtc->data->base_year;
+ 
+-	return devm_rtc_register_device(rtc->rtc_dev);
++		rtc->rtc_dev->range_min = mktime64(year, 1, 1, 0, 0, 0);
++		rtc->rtc_dev->range_max = mktime64(year + 127, 12, 31, 23, 59, 59);
++	} else {
++		rtc->rtc_dev->range_min = RTC_TIMESTAMP_BEGIN_1900;
++		rtc->rtc_dev->range_max = mktime64(2027, 12, 31, 23, 59, 59);
++		rtc->rtc_dev->start_secs = mktime64(1968, 1, 2, 0, 0, 0);
++		rtc->rtc_dev->set_start_time = true;
++	}
++
++	ret = devm_rtc_register_device(rtc->rtc_dev);
++	if (ret)
++		return ret;
++
++	if (IS_REACHABLE(CONFIG_REBOOT_MODE)) {
++		rtc->reboot_mode.dev = &pdev->dev;
++		rtc->reboot_mode.write = mtk_rtc_reboot_mode_write;
++		ret = devm_reboot_mode_register(&pdev->dev, &rtc->reboot_mode);
++		if (ret)
++			dev_warn(&pdev->dev, "no reboot modes: %d\n", ret);
++	}
++
++	return 0;
+ }
+ 
+ #ifdef CONFIG_PM_SLEEP
+@@ -325,13 +363,18 @@ static const struct mtk_rtc_data mt6358_rtc_data = {
+ 	.wrtgr = RTC_WRTGR_MT6358,
+ };
+ 
++static const struct mtk_rtc_data mt6328_rtc_data = {
++	.wrtgr = RTC_WRTGR_MT6397,
++	.base_year = 68,
++};
++
+ static const struct mtk_rtc_data mt6397_rtc_data = {
+ 	.wrtgr = RTC_WRTGR_MT6397,
+ };
+ 
+ static const struct of_device_id mt6397_rtc_of_match[] = {
+ 	{ .compatible = "mediatek,mt6323-rtc", .data = &mt6397_rtc_data },
+-	{ .compatible = "mediatek,mt6328-rtc", .data = &mt6397_rtc_data },
++	{ .compatible = "mediatek,mt6328-rtc", .data = &mt6328_rtc_data },
+ 	{ .compatible = "mediatek,mt6357-rtc", .data = &mt6358_rtc_data },
+ 	{ .compatible = "mediatek,mt6358-rtc", .data = &mt6358_rtc_data },
+ 	{ .compatible = "mediatek,mt6397-rtc", .data = &mt6397_rtc_data },
+diff --git a/drivers/soc/mediatek/mtk-mutex.c b/drivers/soc/mediatek/mtk-mutex.c
+index 312f12cdee..619ef5637c 100644
+--- a/drivers/soc/mediatek/mtk-mutex.c
++++ b/drivers/soc/mediatek/mtk-mutex.c
+@@ -60,6 +60,17 @@
+ #define MT6735_MUTEX_MOD_DISP_DITHER		14
+ #define MT6735_MUTEX_MOD_DISP_PWM		16
+ 
++#define MT6735M_MUTEX_MOD_DISP_OVL		6
++#define MT6735M_MUTEX_MOD_DISP_RDMA0		8
++#define MT6735M_MUTEX_MOD_DISP_RDMA1		9
++#define MT6735M_MUTEX_MOD_DISP_WDMA		10
++#define MT6735M_MUTEX_MOD_DISP_CCORR		11
++#define MT6735M_MUTEX_MOD_DISP_COLOR		12
++#define MT6735M_MUTEX_MOD_DISP_AAL		13
++#define MT6735M_MUTEX_MOD_DISP_GAMMA		14
++#define MT6735M_MUTEX_MOD_DISP_DITHER		15
++#define MT6735M_MUTEX_MOD_DISP_PWM		17
++
+ #define MT8186_MUTEX_MOD_DISP_OVL0		0
+ #define MT8186_MUTEX_MOD_DISP_OVL0_2L		1
+ #define MT8186_MUTEX_MOD_DISP_RDMA0		2
+@@ -421,6 +432,19 @@ static const u8 mt6735_mutex_mod[DDP_COMPONENT_ID_MAX] = {
+ 	[DDP_COMPONENT_PWM0] = MT6735_MUTEX_MOD_DISP_PWM,
+ };
+ 
++static const u8 mt6735m_mutex_mod[DDP_COMPONENT_ID_MAX] = {
++	[DDP_COMPONENT_OVL0] = MT6735M_MUTEX_MOD_DISP_OVL,
++	[DDP_COMPONENT_RDMA0] = MT6735M_MUTEX_MOD_DISP_RDMA0,
++	[DDP_COMPONENT_RDMA1] = MT6735M_MUTEX_MOD_DISP_RDMA1,
++	[DDP_COMPONENT_WDMA0] = MT6735M_MUTEX_MOD_DISP_WDMA,
++	[DDP_COMPONENT_CCORR] = MT6735M_MUTEX_MOD_DISP_CCORR,
++	[DDP_COMPONENT_COLOR0] = MT6735M_MUTEX_MOD_DISP_COLOR,
++	[DDP_COMPONENT_AAL0] = MT6735M_MUTEX_MOD_DISP_AAL,
++	[DDP_COMPONENT_GAMMA] = MT6735M_MUTEX_MOD_DISP_GAMMA,
++	[DDP_COMPONENT_DITHER0] = MT6735M_MUTEX_MOD_DISP_DITHER,
++	[DDP_COMPONENT_PWM0] = MT6735M_MUTEX_MOD_DISP_PWM,
++};
++
+ static const u8 mt8167_mutex_mod[DDP_COMPONENT_ID_MAX] = {
+ 	[DDP_COMPONENT_AAL0] = MT8167_MUTEX_MOD_DISP_AAL,
+ 	[DDP_COMPONENT_CCORR] = MT8167_MUTEX_MOD_DISP_CCORR,
+@@ -784,6 +808,13 @@ static const struct mtk_mutex_data mt6735_mutex_driver_data = {
+ 	.mutex_sof_reg = MT2701_MUTEX0_SOF0,
+ };
+ 
++static const struct mtk_mutex_data mt6735m_mutex_driver_data = {
++	.mutex_mod = mt6735m_mutex_mod,
++	.mutex_sof = mt6735_mutex_sof,
++	.mutex_mod_reg = MT2701_MUTEX0_MOD0,
++	.mutex_sof_reg = MT2701_MUTEX0_SOF0,
++};
++
+ static const struct mtk_mutex_data mt6795_mutex_driver_data = {
+ 	.mutex_mod = mt8173_mutex_mod,
+ 	.mutex_sof = mt6795_mutex_sof,
+@@ -1175,6 +1206,7 @@ static const struct of_device_id mutex_driver_dt_match[] = {
+ 	{ .compatible = "mediatek,mt2701-disp-mutex", .data = &mt2701_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt2712-disp-mutex", .data = &mt2712_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt6735-disp-mutex", .data = &mt6735_mutex_driver_data },
++	{ .compatible = "mediatek,mt6735m-disp-mutex", .data = &mt6735m_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt6795-disp-mutex", .data = &mt6795_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt8167-disp-mutex", .data = &mt8167_mutex_driver_data },
+ 	{ .compatible = "mediatek,mt8173-disp-mutex", .data = &mt8173_mutex_driver_data },
+diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
+index 9ee2e72834..0e3f6d139d 100644
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -11,6 +11,7 @@
+ #include <linux/delay.h>
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/of.h>
+@@ -285,6 +286,17 @@ enum mtk_thermal_version {
+ /* The calibration coefficient of sensor  */
+ #define MT7986_CALIBRATION		165
+ 
++/* MT6735M (also sold as MT6737M) */
++#define MT6735M_TEMP_AUXADC_CHANNEL	11
++#define MT6735M_CALIBRATION		165
++#define MT6735M_NUM_CONTROLLER		1
++#define MT6735M_NUM_BANKS		1
++#define MT6735M_NUM_SENSORS		3
++#define MT6735M_NUM_SENSORS_PER_ZONE	3
++#define MT6735M_TS1			0	/* bus and GPU */
++#define MT6735M_TS2			1	/* modem */
++#define MT6735M_TS3			2	/* CPU */
++
+ /* MT8365 */
+ #define MT8365_TEMP_AUXADC_CHANNEL 11
+ #define MT8365_CALIBRATION 164
+@@ -325,6 +337,7 @@ struct mtk_thermal_data {
+ 	u32 apmixed_buffer_ctl_reg;
+ 	u32 apmixed_buffer_ctl_mask;
+ 	u32 apmixed_buffer_ctl_set;
++	bool exact_gain;
+ };
+ 
+ struct mtk_thermal {
+@@ -395,6 +408,25 @@ static const int mt8173_vts_index[MT8173_NUM_SENSORS] = {
+ };
+ 
+ /* MT2701 thermal sensor data */
++static const int mt6735m_bank_data[MT6735M_NUM_SENSORS] = {
++	MT6735M_TS1, MT6735M_TS2, MT6735M_TS3
++};
++
++static const int mt6735m_msr[MT6735M_NUM_SENSORS_PER_ZONE] = {
++	TEMP_MSR0, TEMP_MSR1, TEMP_MSR2
++};
++
++static const int mt6735m_adcpnp[MT6735M_NUM_SENSORS_PER_ZONE] = {
++	TEMP_ADCPNP0, TEMP_ADCPNP1, TEMP_ADCPNP2
++};
++
++static const int mt6735m_mux_values[MT6735M_NUM_SENSORS] = { 0, 1, 2 };
++static const int mt6735m_tc_offset[MT6735M_NUM_CONTROLLER] = { 0x0, };
++
++static const int mt6735m_vts_index[MT6735M_NUM_SENSORS] = {
++	VTS1, VTS2, VTS3
++};
++
+ static const int mt2701_bank_data[MT2701_NUM_SENSORS] = {
+ 	MT2701_TS1, MT2701_TS2, MT2701_TSABB
+ };
+@@ -695,6 +727,31 @@ static const struct mtk_thermal_data mt7986_thermal_data = {
+ 	.apmixed_buffer_ctl_set = BIT(0),
+ };
+ 
++static const struct mtk_thermal_data mt6735m_thermal_data = {
++	.auxadc_channel = MT6735M_TEMP_AUXADC_CHANNEL,
++	.num_banks = MT6735M_NUM_BANKS,
++	.num_sensors = MT6735M_NUM_SENSORS,
++	.vts_index = mt6735m_vts_index,
++	.cali_val = MT6735M_CALIBRATION,
++	.num_controller = MT6735M_NUM_CONTROLLER,
++	.controller_offset = mt6735m_tc_offset,
++	.need_switch_bank = true,
++	.bank_data = {
++		{
++			.num_sensors = MT6735M_NUM_SENSORS,
++			.sensors = mt6735m_bank_data,
++		},
++	},
++	.msr = mt6735m_msr,
++	.adcpnp = mt6735m_adcpnp,
++	.sensor_mux_values = mt6735m_mux_values,
++	.version = MTK_THERMAL_V1,
++	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON1,
++	.apmixed_buffer_ctl_mask = ~(u32)GENMASK(5, 4),
++	.apmixed_buffer_ctl_set = 0,
++	.exact_gain = true,
++};
++
+ static bool mtk_thermal_temp_is_valid(int temp)
+ {
+ 	return (temp >= MT8173_TEMP_MIN) && (temp <= MT8173_TEMP_MAX);
+@@ -724,6 +781,23 @@ static int raw_to_mcelsius_v1(struct mtk_thermal *mt, int sensno, s32 raw)
+ 	return mt->degc_cali * 500 - tmp;
+ }
+ 
++/*
++ * Like v1, with the exact gain of the ADC:
++ * raw = vts + 3350 - gain * (T - degc_cali / 2) * slope * 1.2 / 100000
++ */
++static int raw_to_mcelsius_v1_exact(struct mtk_thermal *mt, int sensno, s32 raw)
++{
++	s32 gain = 4096 + mt->adc_ge - 512;
++	s64 tmp;
++
++	raw &= 0xfff;
++
++	tmp = (s64)(raw - mt->vts[sensno] - 3350) * 1000000000;
++
++	return mt->degc_cali * 500 -
++	       (int)div_s64(tmp, gain * 12 * (mt->conf->cali_val + mt->o_slope));
++}
++
+ static int raw_to_mcelsius_v2(struct mtk_thermal *mt, int sensno, s32 raw)
+ {
+ 	s32 format_1;
+@@ -1031,6 +1105,9 @@ static int mtk_thermal_extract_efuse_v1(struct mtk_thermal *mt, u32 *buf)
+ 	else
+ 		mt->o_slope = CALIB_BUF0_O_SLOPE_V1(buf[0]);
+ 
++	if (mt->conf->exact_gain && !CALIB_BUF1_ID_V1(buf[1]))
++		mt->o_slope = 0;
++
+ 	return 0;
+ }
+ 
+@@ -1145,6 +1222,10 @@ static const struct of_device_id mtk_thermal_of_match[] = {
+ 		.compatible = "mediatek,mt2712-thermal",
+ 		.data = (void *)&mt2712_thermal_data,
+ 	},
++	{
++		.compatible = "mediatek,mt6735m-thermal",
++		.data = (void *)&mt6735m_thermal_data,
++	},
+ 	{
+ 		.compatible = "mediatek,mt7622-thermal",
+ 		.data = (void *)&mt7622_thermal_data,
+@@ -1273,7 +1354,9 @@ static int mtk_thermal_probe(struct platform_device *pdev)
+ 	if (mt->conf->version != MTK_THERMAL_V1)
+ 		mtk_thermal_release_periodic_ts(mt, auxadc_base);
+ 
+-	if (mt->conf->version == MTK_THERMAL_V1)
++	if (mt->conf->exact_gain)
++		mt->raw_to_mcelsius = raw_to_mcelsius_v1_exact;
++	else if (mt->conf->version == MTK_THERMAL_V1)
+ 		mt->raw_to_mcelsius = raw_to_mcelsius_v1;
+ 	else if (mt->conf->version == MTK_THERMAL_V2)
+ 		mt->raw_to_mcelsius = raw_to_mcelsius_v2;
+diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+index bf680d2219..8d22220829 100644
+--- a/drivers/tty/serial/Kconfig
++++ b/drivers/tty/serial/Kconfig
+@@ -73,6 +73,18 @@ config SERIAL_AMBA_PL011_CONSOLE
+ 	  your boot loader (lilo or loadlin) about how to pass options to the
+ 	  kernel at boot time.)
+ 
++config SERIAL_EARLYCON_RAMOOPS
++	bool "Early console in a ramoops region"
++	depends on ARM64
++	select SERIAL_CORE
++	select SERIAL_CORE_CONSOLE
++	select SERIAL_EARLYCON
++	help
++	  Write the first kernel messages into the console zone of a ramoops
++	  region, where the next kernel finds them in its pstore. For devices
++	  without a serial port. Enable with
++	  earlycon=ramoops,<address of the console zone>.
++
+ config SERIAL_EARLYCON_SEMIHOST
+ 	bool "Early console using Arm compatible semihosting"
+ 	depends on ARM64 || ARM || RISCV
+diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
+index bba7b21a4a..77079ceeef 100644
+--- a/drivers/tty/serial/Makefile
++++ b/drivers/tty/serial/Makefile
+@@ -7,6 +7,7 @@ obj-$(CONFIG_SERIAL_CORE) += serial_base.o
+ serial_base-y := serial_core.o serial_base_bus.o serial_ctrl.o serial_port.o
+ 
+ obj-$(CONFIG_SERIAL_EARLYCON) += earlycon.o
++obj-$(CONFIG_SERIAL_EARLYCON_RAMOOPS) += earlycon-ramoops.o
+ obj-$(CONFIG_SERIAL_EARLYCON_SEMIHOST) += earlycon-semihost.o
+ obj-$(CONFIG_SERIAL_EARLYCON_RISCV_SBI) += earlycon-riscv-sbi.o
+ 
+diff --git a/drivers/tty/serial/earlycon-ramoops.c b/drivers/tty/serial/earlycon-ramoops.c
+new file mode 100644
+index 0000000000..875cf837c5
+--- /dev/null
++++ b/drivers/tty/serial/earlycon-ramoops.c
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Early console that writes into the console zone of a ramoops region
++ *
++ * For devices without a serial port: the messages of a kernel that dies before
++ * pstore starts can be read from the pstore of the next one.
++ *
++ * Usage: earlycon=ramoops,<address of the console zone>  (64 KiB)
++ */
++
++#include <linux/console.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/serial_core.h>
++#include <linux/sizes.h>
++
++#define ZONE_SIZE	SZ_64K
++#define ZONE_SIG	0x43474244	/* "DBGC", see fs/pstore/ram_core.c */
++
++#define ZONE_START	4
++#define ZONE_FILL	8
++#define ZONE_DATA	12
++#define ZONE_MAX	(ZONE_SIZE - ZONE_DATA)
++
++static struct console *ramoops_early_con __initdata;
++
++static void ramoops_early_write(struct console *con, const char *s, unsigned int n)
++{
++	struct earlycon_device *dev = con->data;
++	void __iomem *zone = dev->port.membase;
++	u32 pos = readl(zone + ZONE_START);
++
++	while (n--) {
++		writeb(*s++, zone + ZONE_DATA + pos);
++		if (++pos >= ZONE_MAX) {
++			pos = 0;
++			writel(ZONE_MAX, zone + ZONE_FILL);
++		}
++	}
++	writel(pos, zone + ZONE_START);
++	if (readl(zone + ZONE_FILL) < ZONE_MAX)
++		writel(pos, zone + ZONE_FILL);
++}
++
++static int __init ramoops_early_setup(struct earlycon_device *dev, const char *opt)
++{
++	void __iomem *zone;
++
++	if (!dev->port.mapbase)
++		return -ENODEV;
++
++	/* stays mapped until the real console takes over */
++	zone = early_ioremap(dev->port.mapbase, ZONE_SIZE);
++	if (!zone)
++		return -ENOMEM;
++
++	writel(0, zone + ZONE_START);
++	writel(0, zone + ZONE_FILL);
++	writel(ZONE_SIG, zone);
++	dev->port.membase = zone;
++	dev->con->write = ramoops_early_write;
++	ramoops_early_con = dev->con;
++
++	return 0;
++}
++EARLYCON_DECLARE(ramoops, ramoops_early_setup);
++
++/* The console of pstore writes into the same zone from now on */
++static int __init ramoops_early_stop(void)
++{
++	if (IS_ENABLED(CONFIG_PSTORE_CONSOLE) && ramoops_early_con)
++		unregister_console(ramoops_early_con);
++
++	return 0;
++}
++subsys_initcall(ramoops_early_stop);
+diff --git a/drivers/usb/musb/musb_gadget.c b/drivers/usb/musb/musb_gadget.c
+index 016d3f3fc1..ac40ea0a9a 100644
+--- a/drivers/usb/musb/musb_gadget.c
++++ b/drivers/usb/musb/musb_gadget.c
+@@ -1051,8 +1051,13 @@ static int musb_gadget_enable(struct usb_ep *ep,
+ 
+ 	/* NOTE:  all the I/O code _should_ work fine without DMA, in case
+ 	 * for some reason you run out of channels here.
++	 *
++	 * Interrupt endpoints go without: they only send small packets, and
++	 * the completion handler of the Inventra DMA drops one that fills the
++	 * packet size exactly while it still waits to be polled.
+ 	 */
+-	if (is_dma_capable() && musb->dma_controller) {
++	if (is_dma_capable() && musb->dma_controller &&
++	    !(musb_dma_inventra(musb) && musb_ep->type == USB_ENDPOINT_XFER_INT)) {
+ 		struct dma_controller	*c = musb->dma_controller;
+ 
+ 		musb_ep->dma = c->channel_alloc(c, hw_ep,
+diff --git a/include/dt-bindings/clock/mediatek,mt6735-infracfg.h b/include/dt-bindings/clock/mediatek,mt6735-infracfg.h
+index d8dd51e156..d8901229d3 100644
+--- a/include/dt-bindings/clock/mediatek,mt6735-infracfg.h
++++ b/include/dt-bindings/clock/mediatek,mt6735-infracfg.h
+@@ -21,5 +21,6 @@
+ #define CLK_INFRA_CCIF1_AP		15
+ #define CLK_INFRA_PMIC_SPI		16
+ #define CLK_INFRA_PMIC_WRAP		17
++#define CLK_INFRA_CPU_SEL		18
+ 
+ #endif
+diff --git a/include/dt-bindings/reset/mediatek,mt6735-wdt.h b/include/dt-bindings/reset/mediatek,mt6735-wdt.h
+index c6056e676d..1a0fc196df 100644
+--- a/include/dt-bindings/reset/mediatek,mt6735-wdt.h
++++ b/include/dt-bindings/reset/mediatek,mt6735-wdt.h
+@@ -10,8 +10,9 @@
+ #define MT6735_TOPRGU_IMG_RST		5
+ #define MT6735_TOPRGU_MD_RST		7
+ #define MT6735_TOPRGU_CONN_RST		9
++#define MT6735_TOPRGU_CONN_MCU_RST	12
+ #define MT6735_TOPRGU_C2K_SW_RST	14
+ #define MT6735_TOPRGU_C2K_RST		15
+-#define MT6735_TOPRGU_RST_NUM		9
++#define MT6735_TOPRGU_RST_NUM		16
+ 
+ #endif
+diff --git a/include/linux/mfd/mt6397/rtc.h b/include/linux/mfd/mt6397/rtc.h
+index 27883af44f..200d8bf9f7 100644
+--- a/include/linux/mfd/mt6397/rtc.h
++++ b/include/linux/mfd/mt6397/rtc.h
+@@ -11,6 +11,7 @@
+ 
+ #include <linux/jiffies.h>
+ #include <linux/mutex.h>
++#include <linux/reboot-mode.h>
+ #include <linux/regmap.h>
+ #include <linux/rtc.h>
+ 
+@@ -57,6 +58,7 @@
+ #define RTC_AL_MTH_MASK        0x000f
+ #define RTC_AL_YEA_MASK        0x007f
+ 
++#define RTC_PDN1               0x002c
+ #define RTC_PDN2               0x002e
+ #define RTC_PDN2_PWRON_ALARM   BIT(4)
+ 
+@@ -65,6 +67,8 @@
+ 
+ struct mtk_rtc_data {
+ 	u32                     wrtgr;
++	/* tm_year of the year that is stored as 0 */
++	int                     base_year;
+ };
+ 
+ struct mt6397_rtc {
+@@ -76,6 +80,7 @@ struct mt6397_rtc {
+ 	int                     irq;
+ 	u32                     addr_base;
+ 	const struct mtk_rtc_data *data;
++	struct reboot_mode_driver reboot_mode;
+ };
+ 
+ #endif /* _LINUX_MFD_MT6397_RTC_H_ */
