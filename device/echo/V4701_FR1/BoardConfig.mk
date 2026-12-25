@@ -56,3 +56,6 @@ TW_EXTRA_LANGUAGES := false
 # userdata is encrypted (FDE) with a key held by the Microtrust TEE. fde talks
 # to it through the stock keystore HAL; see init.recovery.mt6735.rc.
 TW_INCLUDE_CRYPTO := true
+# Shown as 3.7.0_9-2. The LineageOS 18.1 installer looks at ro.echo.recovery (omni_V4701_FR1.mk): from version 2 on,
+# TWRP leaves the encrypted files of Android 11 alone (patches/twrp-1-file-encryption.patch).
+TW_DEVICE_VERSION := 2

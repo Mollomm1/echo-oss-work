@@ -6,6 +6,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$ROOT/tools/twrp-7.1
 docker build -q -t echo-twrp "$ROOT/docker/twrp" > /dev/null
 mkdir -p "$SRC/device/echo/V4701_FR1" "$ROOT/out"
+P=$ROOT/patches/twrp-1-file-encryption.patch; REC=$SRC/bootable/recovery
+git -C "$REC" apply --reverse --check "$P" 2>/dev/null || git -C "$REC" apply "$P"
 docker run --rm -u "$(id -u):$(id -g)" --cpus "${CPUS:-10}" --memory "${MEM:-7g}" \
     -v "$SRC:/src" -v "$ROOT/device/echo/V4701_FR1:/src/device/echo/V4701_FR1:ro" \
     echo-twrp bash -c '

@@ -1,0 +1,87 @@
+diff --git a/gui/theme/common/languages/en.xml b/gui/theme/common/languages/en.xml
+index a85fa53..64f610b 100755
+--- a/gui/theme/common/languages/en.xml
++++ b/gui/theme/common/languages/en.xml
+@@ -755,6 +755,8 @@
+ 		<string name="ozip_decrypt_decryption">Starting Ozip Decryption...</string>
+ 		<string name="ozip_decrypt_finish">Ozip Decryption Finished!</string>
+ 		<string name="data_media_fbe_msg">TWRP will not recreate /data/media on an FBE device. Please reboot into your rom to create /data/media</string>
++		<string name="fbe_locked">The files in /data are encrypted. TWRP cannot open them. Install zips with ADB Sideload or from a microSD card.</string>
++		<string name="android_failed">Android could not start, because it cannot open one of its partitions. Nothing was erased. If a restart does not help: Wipe &gt; Format Data erases everything.</string>
+ 		<string name="restore_system_context">Unable to get default context for {1} -- Android may not boot.</string>
+ 		<string name="change_twrp_folder_btn">Change TWRP folder</string>
+ 		<string name="change_twrp_folder_on_process">Changing TWRP folder</string>
+diff --git a/partition.cpp b/partition.cpp
+index 3f25772..488454b 100755
+--- a/partition.cpp
++++ b/partition.cpp
+@@ -700,6 +700,23 @@ void TWPartition::Setup_Data_Partition(bool Display_Error) {
+ 			LOGERR("Primary block device '%s' for mount point '%s' is not present!\n",
+ 			Primary_Block_Device.c_str(), Mount_Point.c_str());
+ 		}
++	} else if (TWFunc::Path_Exists("/data/unencrypted/key")) {
++		// The files of Android 11 are encrypted, and this TWRP from the time of Android 7 cannot decrypt
++		// them. Their names are garbage here, even with slashes in them, and anything written to
++		// /data would only damage them, so leave the partition alone. It can still be formatted, and
++		// that is also what a factory reset does in this state.
++		gui_msg(Msg(msg::kWarning, "fbe_locked=The files in /data are encrypted. TWRP cannot open them. Install zips with ADB Sideload or from a microSD card."));
++		UnMount(false);
++		Is_FBE = true;
++		Is_Encrypted = true;
++		Is_Decrypted = false;
++		Can_Be_Mounted = false;
++		Current_File_System = "emmc";
++		Setup_Image();
++		// "Keep System read only?" protects an unmodified stock system, which this cannot be, and the
++		// answer could not be stored
++		DataManager::SetValue("tw_never_show_system_ro_page", 1);
++		DataManager::SetValue("tw_mount_system_ro", 0);
+ 	} else {
+ 		int is_device_fbe;
+ 		DataManager::GetValue(TW_IS_FBE, is_device_fbe);
+diff --git a/partitionmanager.cpp b/partitionmanager.cpp
+index e58e8ff..09772f9 100755
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -311,7 +311,10 @@ int TWPartitionManager::Process_Fstab(string Fstab_Filename, bool Display_Error,
+ 	}
+ #ifdef TW_INCLUDE_CRYPTO
+ 	TWPartition* Decrypt_Data = Find_Partition_By_Path("/data");
+-	if (Decrypt_Data && Decrypt_Data->Is_Encrypted && !Decrypt_Data->Is_Decrypted) {
++	bool Try_Decrypt = Decrypt_Data && Decrypt_Data->Is_Encrypted && !Decrypt_Data->Is_Decrypted;
++	if (Decrypt_Data && Decrypt_Data->Is_FBE && !Decrypt_Data->Can_Be_Mounted)
++		Try_Decrypt = false; // see TWPartition::Setup_Data_Partition()
++	if (Try_Decrypt) {
+ 		Set_Crypto_State();
+ 		if (!Decrypt_Data->Key_Directory.empty() && Mount_By_Path(Decrypt_Data->Key_Directory, false)) {
+ 		Set_Crypto_Type("file");
+diff --git a/twrp.cpp b/twrp.cpp
+index ce3b99a..566e994 100755
+--- a/twrp.cpp
++++ b/twrp.cpp
+@@ -229,6 +229,14 @@ int main(int argc, char **argv) {
+ 		int index, index2, len;
+ 		char* argptr;
+ 		char* ptr;
++		// When Android cannot mount or format any of its partitions, it orders to wipe /data on its own.
++		// Leave that decision to the user. "Erase all data" in its settings gives another reason.
++		bool Android_Failed = false;
++		for (index = 1; index < argc; index++)
++			if (strcmp(argv[index], "--reason=fs_mgr_mount_all") == 0)
++				Android_Failed = true;
++		if (Android_Failed)
++			gui_msg(Msg(msg::kWarning, "android_failed=Android could not start, because it cannot open one of its partitions. Nothing was erased. If a restart does not help: Wipe > Format Data erases everything."));
+ 		printf("Startup Commands: ");
+ 		for (index = 1; index < argc; index++) {
+ 			argptr = argv[index];
+@@ -253,7 +261,9 @@ int main(int argc, char **argv) {
+ 				} else
+ 					LOGERR("argument error specifying zip file\n");
+ 			} else if (*argptr == 'w') {
+-				if (len == 9) {
++				if (len == 9 && Android_Failed) {
++					LOGINFO("Not wiping data, because nobody asked for it\n");
++				} else if (len == 9) {
+ 					if (!OpenRecoveryScript::Insert_ORS_Command("wipe data\n"))
+ 						break;
+ 				} else if (len == 10) {
