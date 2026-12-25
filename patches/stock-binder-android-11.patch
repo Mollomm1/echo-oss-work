@@ -3,6 +3,7 @@ The stock drivers and services keep the libraries they were built for. Their obj
 Android 7, so they cannot use the libbinder of LineageOS 18.1, but they have to talk to its services.
 Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.sh.
 
+diff -ruN a/libs/binder/IServiceManager.cpp b/libs/binder/IServiceManager.cpp
 --- a/libs/binder/IServiceManager.cpp
 +++ b/libs/binder/IServiceManager.cpp
 @@ -21,6 +21,7 @@
@@ -61,9 +62,51 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
                  break;
              res.add(reply.readString16());
          }
+diff -ruN a/libs/binder/MemoryHeapBase.cpp b/libs/binder/MemoryHeapBase.cpp
+--- a/libs/binder/MemoryHeapBase.cpp
++++ b/libs/binder/MemoryHeapBase.cpp
+@@ -31,6 +31,8 @@
+ 
+ #include <binder/MemoryHeapBase.h>
+ 
++int stockCreateAshmem(const char* name, size_t size);  // StockCompat.cpp
++
+ namespace android {
+ 
+ // ---------------------------------------------------------------------------
+@@ -47,7 +49,7 @@
+ {
+     const size_t pagesize = getpagesize();
+     size = ((size + pagesize-1) & ~(pagesize-1));
+-    int fd = ashmem_create_region(name == NULL ? "MemoryHeapBase" : name, size);
++    int fd = stockCreateAshmem(name == NULL ? "MemoryHeapBase" : name, size);
+     ALOGE_IF(fd<0, "error creating ashmem region: %s", strerror(errno));
+     if (fd >= 0) {
+         if (mapfd(fd, size) == NO_ERROR) {
+diff -ruN a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
 --- a/libs/binder/Parcel.cpp
 +++ b/libs/binder/Parcel.cpp
-@@ -233,10 +233,12 @@
+@@ -83,6 +83,10 @@
+     uint32_t data;
+ };
+ 
++// StockCompat.cpp
++int stockOpenAshmem(int flags);
++int stockCreateAshmem(const char* name, size_t size);
++
+ namespace android {
+ 
+ static pthread_mutex_t gParcelGlobalAllocSizeLock = PTHREAD_MUTEX_INITIALIZER;
+@@ -109,7 +113,7 @@
+ 
+     dev_t rdev = __ashmem_rdev;
+     if (!rdev) {
+-        int fd = TEMP_FAILURE_RETRY(open("/dev/ashmem", O_RDONLY));
++        int fd = stockOpenAshmem(O_RDONLY);
+         if (fd >= 0) {
+             struct stat st;
+ 
+@@ -233,10 +237,12 @@
      release_object(proc, obj, who, NULL);
  }
  
@@ -78,7 +121,7 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
  }
  
  status_t flatten_binder(const sp<ProcessState>& /*proc*/,
-@@ -322,9 +324,10 @@
+@@ -322,9 +328,10 @@
  
  inline static status_t finish_unflatten_binder(
      BpBinder* /*proxy*/, const flat_binder_object& /*flat*/,
@@ -91,7 +134,7 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
  }
  
  status_t unflatten_binder(const sp<ProcessState>& proc,
-@@ -634,6 +637,9 @@
+@@ -634,6 +641,9 @@
  {
      writeInt32(IPCThreadState::self()->getStrictModePolicy() |
                 STRICT_MODE_PENALTY_GATHER);
@@ -101,7 +144,7 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
      // currently the interface identification token is just its name as a string
      return writeString16(interface);
  }
-@@ -660,6 +666,11 @@
+@@ -660,6 +670,11 @@
      } else {
        threadState->setStrictModePolicy(strictPolicy);
      }
@@ -113,7 +156,7 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
      const String16 str(readString16());
      if (str == interface) {
          return true;
-@@ -1077,10 +1088,8 @@
+@@ -1077,10 +1092,8 @@
  status_t Parcel::writeString8(const String8& str)
  {
      status_t err = writeInt32(str.bytes());
@@ -126,7 +169,16 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
          err = write(str.string(), str.bytes()+1);
      }
      return err;
-@@ -1967,7 +1976,7 @@
+@@ -1243,7 +1256,7 @@
+     }
+ 
+     ALOGV("writeBlob: write to ashmem");
+-    int fd = ashmem_create_region("Parcel Blob", len);
++    int fd = stockCreateAshmem("Parcel Blob", len);
+     if (fd < 0) return NO_MEMORY;
+ 
+     int result = ashmem_set_prot_region(fd, PROT_READ | PROT_WRITE);
+@@ -1967,7 +1980,7 @@
  {
      int32_t size = readInt32();
      // watch for potential int overflow adding 1 for trailing NUL
@@ -135,14 +187,21 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
          const char* str = (const char*)readInplace(size+1);
          if (str) return String8(str, size);
      }
---- /dev/null
+diff -ruN a/libs/binder/StockCompat.cpp b/libs/binder/StockCompat.cpp
+--- a/libs/binder/StockCompat.cpp
 +++ b/libs/binder/StockCompat.cpp
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,61 @@
 +// Functions that Android 11 no longer has under these names, but that the stock libraries still use. They are in
 +// this library because it is the only one of Android 7 that is built from source, and all users link to it.
 +#include <dlfcn.h>
++#include <fcntl.h>
++#include <linux/ashmem.h>
 +#include <stddef.h>
 +#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
 +
 +// libgui: an internal function of libEGL, which has C linkage now
 +const char* eglQueryStringImplementationANDROID(void* display, int name) {
@@ -164,4 +223,32 @@ Applies to frameworks/native of LineageOS 14.1, see scripts/build_stock_binder.s
 +}
 +
 +extern "C" void free_malloc_leak_info(uint8_t*) {
++}
++
++// Shared memory. In Android 11 only apps for older versions may open /dev/ashmem; native programs have a second
++// node with the id of this start in its name. libcutils of Android 7 does not know that, and libbinder is its only
++// user among the stock files.
++int stockOpenAshmem(int flags) {
++    char path[64] = "/dev/ashmem";
++    const size_t used = strlen(path);
++    int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return -1;
++    ssize_t n = read(fd, path + used, sizeof(path) - used - 1);
++    close(fd);
++    if (n <= 0) return -1;
++    path[used + n] = 0;
++    path[strcspn(path, "\n")] = 0;
++    return open(path, flags | O_CLOEXEC);
++}
++
++int stockCreateAshmem(const char* name, size_t size) {
++    int fd = stockOpenAshmem(O_RDWR);
++    if (fd < 0) return fd;
++    char buf[ASHMEM_NAME_LEN] = {0};
++    strlcpy(buf, name, sizeof(buf));
++    if (ioctl(fd, ASHMEM_SET_NAME, buf) < 0 || ioctl(fd, ASHMEM_SET_SIZE, size) < 0) {
++        close(fd);
++        return -1;
++    }
++    return fd;
 +}

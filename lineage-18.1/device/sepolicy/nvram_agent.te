@@ -1,0 +1,8 @@
+# Gives other stock programs access to the calibration data
+type nvram_agent, domain;
+type nvram_agent_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(nvram_agent)
+
+binder_use(nvram_agent)
+add_service(nvram_agent, nvram_agent_service)
+mtk_nvram_client(nvram_agent)

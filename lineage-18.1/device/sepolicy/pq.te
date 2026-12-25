@@ -1,0 +1,10 @@
+# Colours and sharpness of the display, the video decoder and the camera. Its users: macro mtk_image_use()
+type pq, domain;
+type pq_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(pq)
+
+binder_use(pq)
+add_service(pq, pq_service)
+allow pq graphics_device:dir search;
+allow pq graphics_device:chr_file rw_file_perms;
+set_prop(pq, mtk_pq_prop)

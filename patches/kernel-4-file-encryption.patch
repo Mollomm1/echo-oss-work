@@ -1,0 +1,801 @@
+diff --git a/arch/arm64/configs/V4701_FR1_defconfig b/arch/arm64/configs/V4701_FR1_defconfig
+index 0120ba541cea07ce65cbae6ad3ccc588e439446b..2bdcc9fc4c197752a685c7e0d3bd7667be7328fa 100644
+--- a/arch/arm64/configs/V4701_FR1_defconfig
++++ b/arch/arm64/configs/V4701_FR1_defconfig
+@@ -3070,7 +3070,8 @@ CONFIG_EXT4_FS=y
+ CONFIG_EXT4_USE_FOR_EXT23=y
+ # CONFIG_EXT4_FS_POSIX_ACL is not set
+ CONFIG_EXT4_FS_SECURITY=y
+-# CONFIG_EXT4_ENCRYPTION is not set
++CONFIG_EXT4_ENCRYPTION=y
++CONFIG_EXT4_FS_ENCRYPTION=y
+ # CONFIG_EXT4_DEBUG is not set
+ CONFIG_JBD2=y
+ # CONFIG_JBD2_DEBUG is not set
+@@ -3433,7 +3434,7 @@ CONFIG_CRYPTO_MANAGER=y
+ CONFIG_CRYPTO_MANAGER2=y
+ # CONFIG_CRYPTO_USER is not set
+ CONFIG_CRYPTO_MANAGER_DISABLE_TESTS=y
+-# CONFIG_CRYPTO_GF128MUL is not set
++CONFIG_CRYPTO_GF128MUL=y
+ CONFIG_CRYPTO_NULL=y
+ # CONFIG_CRYPTO_PCRYPT is not set
+ CONFIG_CRYPTO_WORKQUEUE=y
+@@ -3454,11 +3455,11 @@ CONFIG_CRYPTO_SEQIV=y
+ #
+ CONFIG_CRYPTO_CBC=y
+ CONFIG_CRYPTO_CTR=y
+-# CONFIG_CRYPTO_CTS is not set
++CONFIG_CRYPTO_CTS=y
+ CONFIG_CRYPTO_ECB=y
+ # CONFIG_CRYPTO_LRW is not set
+ # CONFIG_CRYPTO_PCBC is not set
+-# CONFIG_CRYPTO_XTS is not set
++CONFIG_CRYPTO_XTS=y
+ 
+ #
+ # Hash modes
+diff --git a/fs/ext4/crypto.c b/fs/ext4/crypto.c
+index a5b687ae4f38cb75c3bb1ee88ab8b174006b2295..fdc2878429a1a1e51aa9a09728ab596a93601a9d 100644
+--- a/fs/ext4/crypto.c
++++ b/fs/ext4/crypto.c
+@@ -34,6 +34,7 @@
+ #include <linux/random.h>
+ #include <linux/scatterlist.h>
+ #include <linux/spinlock_types.h>
++#include <linux/namei.h>
+ 
+ #include "ext4_extents.h"
+ #include "xattr.h"
+@@ -87,13 +88,15 @@ void ext4_release_crypto_ctx(struct ext4_crypto_ctx *ctx)
+ /**
+  * ext4_get_crypto_ctx() - Gets an encryption context
+  * @inode:       The inode for which we are doing the crypto
++ * @gfp_flags:   The gfp flag for memory allocation
+  *
+  * Allocates and initializes an encryption context.
+  *
+  * Return: An allocated and initialized encryption context on success; error
+  * value or NULL otherwise.
+  */
+-struct ext4_crypto_ctx *ext4_get_crypto_ctx(struct inode *inode)
++struct ext4_crypto_ctx *ext4_get_crypto_ctx(struct inode *inode,
++					    gfp_t gfp_flags)
+ {
+ 	struct ext4_crypto_ctx *ctx = NULL;
+ 	int res = 0;
+@@ -120,7 +123,7 @@ struct ext4_crypto_ctx *ext4_get_crypto_ctx(struct inode *inode)
+ 		list_del(&ctx->free_list);
+ 	spin_unlock_irqrestore(&ext4_crypto_ctx_lock, flags);
+ 	if (!ctx) {
+-		ctx = kmem_cache_zalloc(ext4_crypto_ctx_cachep, GFP_NOFS);
++		ctx = kmem_cache_zalloc(ext4_crypto_ctx_cachep, gfp_flags);
+ 		if (!ctx) {
+ 			res = -ENOMEM;
+ 			goto out;
+@@ -257,7 +260,8 @@ static int ext4_page_crypto(struct inode *inode,
+ 			    ext4_direction_t rw,
+ 			    pgoff_t index,
+ 			    struct page *src_page,
+-			    struct page *dest_page)
++			    struct page *dest_page,
++			    gfp_t gfp_flags)
+ 
+ {
+ 	u8 xts_tweak[EXT4_XTS_TWEAK_SIZE];
+@@ -268,7 +272,7 @@ static int ext4_page_crypto(struct inode *inode,
+ 	struct crypto_ablkcipher *tfm = ci->ci_ctfm;
+ 	int res = 0;
+ 
+-	req = ablkcipher_request_alloc(tfm, GFP_NOFS);
++	req = ablkcipher_request_alloc(tfm, gfp_flags);
+ 	if (!req) {
+ 		printk_ratelimited(KERN_ERR
+ 				   "%s: crypto_request_alloc() failed\n",
+@@ -311,9 +315,10 @@ static int ext4_page_crypto(struct inode *inode,
+ 	return 0;
+ }
+ 
+-static struct page *alloc_bounce_page(struct ext4_crypto_ctx *ctx)
++static struct page *alloc_bounce_page(struct ext4_crypto_ctx *ctx,
++				      gfp_t gfp_flags)
+ {
+-	ctx->w.bounce_page = mempool_alloc(ext4_bounce_page_pool, GFP_NOWAIT);
++	ctx->w.bounce_page = mempool_alloc(ext4_bounce_page_pool, gfp_flags);
+ 	if (ctx->w.bounce_page == NULL)
+ 		return ERR_PTR(-ENOMEM);
+ 	ctx->flags |= EXT4_WRITE_PATH_FL;
+@@ -324,6 +329,7 @@ static struct page *alloc_bounce_page(struct ext4_crypto_ctx *ctx)
+  * ext4_encrypt() - Encrypts a page
+  * @inode:          The inode for which the encryption should take place
+  * @plaintext_page: The page to encrypt. Must be locked.
++ * @gfp_flags:      The gfp flag for memory allocation
+  *
+  * Allocates a ciphertext page and encrypts plaintext_page into it using the ctx
+  * encryption context.
+@@ -336,7 +342,8 @@ static struct page *alloc_bounce_page(struct ext4_crypto_ctx *ctx)
+  * error value or NULL.
+  */
+ struct page *ext4_encrypt(struct inode *inode,
+-			  struct page *plaintext_page)
++			  struct page *plaintext_page,
++			  gfp_t gfp_flags)
+ {
+ 	struct ext4_crypto_ctx *ctx;
+ 	struct page *ciphertext_page = NULL;
+@@ -344,17 +351,17 @@ struct page *ext4_encrypt(struct inode *inode,
+ 
+ 	BUG_ON(!PageLocked(plaintext_page));
+ 
+-	ctx = ext4_get_crypto_ctx(inode);
++	ctx = ext4_get_crypto_ctx(inode, gfp_flags);
+ 	if (IS_ERR(ctx))
+ 		return (struct page *) ctx;
+ 
+ 	/* The encryption operation will require a bounce page. */
+-	ciphertext_page = alloc_bounce_page(ctx);
++	ciphertext_page = alloc_bounce_page(ctx, gfp_flags);
+ 	if (IS_ERR(ciphertext_page))
+ 		goto errout;
+ 	ctx->w.control_page = plaintext_page;
+ 	err = ext4_page_crypto(inode, EXT4_ENCRYPT, plaintext_page->index,
+-			       plaintext_page, ciphertext_page);
++			       plaintext_page, ciphertext_page, gfp_flags);
+ 	if (err) {
+ 		ciphertext_page = ERR_PTR(err);
+ 	errout:
+@@ -382,8 +389,8 @@ int ext4_decrypt(struct page *page)
+ {
+ 	BUG_ON(!PageLocked(page));
+ 
+-	return ext4_page_crypto(page->mapping->host,
+-				EXT4_DECRYPT, page->index, page, page);
++	return ext4_page_crypto(page->mapping->host, EXT4_DECRYPT,
++				page->index, page, page, GFP_NOFS);
+ }
+ 
+ int ext4_encrypted_zeroout(struct inode *inode, struct ext4_extent *ex)
+@@ -404,11 +411,11 @@ int ext4_encrypted_zeroout(struct inode *inode, struct ext4_extent *ex)
+ 
+ 	BUG_ON(inode->i_sb->s_blocksize != PAGE_CACHE_SIZE);
+ 
+-	ctx = ext4_get_crypto_ctx(inode);
++	ctx = ext4_get_crypto_ctx(inode, GFP_NOFS);
+ 	if (IS_ERR(ctx))
+ 		return PTR_ERR(ctx);
+ 
+-	ciphertext_page = alloc_bounce_page(ctx);
++	ciphertext_page = alloc_bounce_page(ctx, GFP_NOFS);
+ 	if (IS_ERR(ciphertext_page)) {
+ 		err = PTR_ERR(ciphertext_page);
+ 		goto errout;
+@@ -416,11 +423,12 @@ int ext4_encrypted_zeroout(struct inode *inode, struct ext4_extent *ex)
+ 
+ 	while (len--) {
+ 		err = ext4_page_crypto(inode, EXT4_ENCRYPT, lblk,
+-				       ZERO_PAGE(0), ciphertext_page);
++				       ZERO_PAGE(0), ciphertext_page,
++				       GFP_NOFS);
+ 		if (err)
+ 			goto errout;
+ 
+-		bio = bio_alloc(GFP_KERNEL, 1);
++		bio = bio_alloc(GFP_NOFS, 1);
+ 		if (!bio) {
+ 			err = -ENOMEM;
+ 			goto errout;
+@@ -469,3 +477,50 @@ uint32_t ext4_validate_encryption_key_size(uint32_t mode, uint32_t size)
+ 		return size;
+ 	return 0;
+ }
++
++/*
++ * Validate dentries for encrypted directories to make sure we aren't
++ * potentially caching stale data after a key has been added or
++ * removed.
++ */
++static int ext4_d_revalidate(struct dentry *dentry, unsigned int flags)
++{
++	struct dentry *dir;
++	struct ext4_crypt_info *ci;
++	int dir_has_key, cached_with_key;
++
++	if (flags & LOOKUP_RCU)
++		return -ECHILD;
++
++	dir = dget_parent(dentry);
++	if (!ext4_encrypted_inode(d_inode(dir))) {
++		dput(dir);
++		return 0;
++	}
++	ci = EXT4_I(d_inode(dir))->i_crypt_info;
++
++	/* this should eventually be an flag in d_flags */
++	cached_with_key = dentry->d_fsdata != NULL;
++	dir_has_key = (ci != NULL);
++	dput(dir);
++
++	/*
++	 * If the dentry was cached without the key, and it is a
++	 * negative dentry, it might be a valid name.  We can't check
++	 * if the key has since been made available due to locking
++	 * reasons, so we fail the validation so ext4_lookup() can do
++	 * this check.
++	 *
++	 * We also fail the validation if the dentry was created with
++	 * the key present, but we no longer have the key, or vice versa.
++	 */
++	if ((!cached_with_key && d_is_negative(dentry)) ||
++	    (!cached_with_key && dir_has_key) ||
++	    (cached_with_key && !dir_has_key))
++		return 0;
++	return 1;
++}
++
++const struct dentry_operations ext4_encrypted_d_ops = {
++	.d_revalidate = ext4_d_revalidate,
++};
+diff --git a/fs/ext4/crypto_fname.c b/fs/ext4/crypto_fname.c
+index bd254e6d3757335bbc7d6ff2b7678197b43e78bb..582e4b9a7806d1fa650a2d71c85b3d5d250fefd1 100644
+--- a/fs/ext4/crypto_fname.c
++++ b/fs/ext4/crypto_fname.c
+@@ -345,7 +345,7 @@ int _ext4_fname_disk_to_usr(struct inode *inode,
+ 		memcpy(buf+4, &hinfo->minor_hash, 4);
+ 	} else
+ 		memset(buf, 0, 8);
+-	memcpy(buf + 8, iname->name + iname->len - 16, 16);
++	memcpy(buf + 8, iname->name + ((iname->len - 17) & ~15), 16);
+ 	oname->name[0] = '_';
+ 	ret = digest_encode(buf, 24, oname->name+1);
+ 	oname->len = ret + 1;
+diff --git a/fs/ext4/crypto_key.c b/fs/ext4/crypto_key.c
+index 061aa94e3b0c03c90fa60a241bb0a309154442a2..c7dc32f7c13514f568820783e278eaefd9dc12ce 100644
+--- a/fs/ext4/crypto_key.c
++++ b/fs/ext4/crypto_key.c
+@@ -129,11 +129,10 @@ int ext4_get_encryption_info(struct inode *inode)
+ 	if (ei->i_crypt_info)
+ 		return 0;
+ 
+-	if (!ext4_read_workqueue) {
+-		res = ext4_init_crypto();
+-		if (res)
+-			return res;
+-	}
++	/* takes a mutex: the work queue exists before the rest is ready */
++	res = ext4_init_crypto();
++	if (res)
++		return res;
+ 
+ 	res = ext4_xattr_get(inode, EXT4_XATTR_INDEX_ENCRYPTION,
+ 				 EXT4_XATTR_NAME_ENCRYPTION_CONTEXT,
+@@ -201,8 +200,16 @@ int ext4_get_encryption_info(struct inode *inode)
+ 		res = -ENOKEY;
+ 		goto out;
+ 	}
++	down_read(&keyring_key->sem);
+ 	ukp = ((struct user_key_payload *)keyring_key->payload.data);
++	if (!ukp) {
++		/* key was revoked before we acquired its semaphore */
++		up_read(&keyring_key->sem);
++		res = -EKEYREVOKED;
++		goto out;
++	}
+ 	if (ukp->datalen != sizeof(struct ext4_encryption_key)) {
++		up_read(&keyring_key->sem);
+ 		res = -EINVAL;
+ 		goto out;
+ 	}
+@@ -212,11 +219,13 @@ int ext4_get_encryption_info(struct inode *inode)
+ 	if (master_key->size != EXT4_AES_256_XTS_KEY_SIZE) {
+ 		printk_once("ext4: key size incorrect: %d\n",
+ 				master_key->size);
++		up_read(&keyring_key->sem);
+ 		res = -ENOKEY;
+ 		goto out;
+ 	}
+ 	res = ext4_derive_key_aes(ctx.nonce, master_key->raw,
+ 				  raw_key);
++	up_read(&keyring_key->sem);
+ 	if (res)
+ 		goto out;
+ got_key:
+@@ -244,7 +253,7 @@ out:
+ 		res = 0;
+ 	key_put(keyring_key);
+ 	ext4_free_crypt_info(crypt_info);
+-	memset(raw_key, 0, sizeof(raw_key));
++	memzero_explicit(raw_key, sizeof(raw_key));
+ 	return res;
+ }
+ 
+diff --git a/fs/ext4/crypto_policy.c b/fs/ext4/crypto_policy.c
+index bdacce4910b180152612dc7b0202bb6885b31101..85939ebfbc03c41d1cdfa70b186b867236574769 100644
+--- a/fs/ext4/crypto_policy.c
++++ b/fs/ext4/crypto_policy.c
+@@ -104,6 +104,9 @@ static int ext4_create_encryption_context_from_policy(
+ int ext4_process_policy(const struct ext4_encryption_policy *policy,
+ 			struct inode *inode)
+ {
++	if (!inode_owner_or_capable(inode))
++		return -EACCES;
++
+ 	if (policy->version != 0)
+ 		return -EINVAL;
+ 
+@@ -147,20 +150,29 @@ int ext4_get_policy(struct inode *inode, struct ext4_encryption_policy *policy)
+ int ext4_is_child_context_consistent_with_parent(struct inode *parent,
+ 						 struct inode *child)
+ {
+-	struct ext4_crypt_info *parent_ci, *child_ci;
++	const struct ext4_crypt_info *parent_ci, *child_ci;
++	struct ext4_encryption_context parent_ctx, child_ctx;
+ 	int res;
+ 
+-	if ((parent == NULL) || (child == NULL)) {
+-		pr_err("parent %p child %p\n", parent, child);
+-		WARN_ON(1);
+-		return 0;
+-	}
+-	/* no restrictions if the parent directory is not encrypted */
++	/* No restrictions on file types which are never encrypted */
++	if (!S_ISREG(child->i_mode) && !S_ISDIR(child->i_mode) &&
++	    !S_ISLNK(child->i_mode))
++		return 1;
++
++	/* No restrictions if the parent directory is unencrypted */
+ 	if (!ext4_encrypted_inode(parent))
+ 		return 1;
+-	/* if the child directory is not encrypted, this is always a problem */
++
++	/* Encrypted directories must not contain unencrypted files */
+ 	if (!ext4_encrypted_inode(child))
+ 		return 0;
++
++	/*
++	 * Both parent and child are encrypted, so verify they use the same
++	 * encryption policy.  Compare the ext4_crypt_info structs if the keys
++	 * are available, otherwise retrieve and compare the contexts on disk.
++	 * In any case, if an unexpected error occurs, fall back to "forbidden".
++	 */
+ 	res = ext4_get_encryption_info(parent);
+ 	if (res)
+ 		return 0;
+@@ -169,17 +181,35 @@ int ext4_is_child_context_consistent_with_parent(struct inode *parent,
+ 		return 0;
+ 	parent_ci = EXT4_I(parent)->i_crypt_info;
+ 	child_ci = EXT4_I(child)->i_crypt_info;
+-	if (!parent_ci && !child_ci)
+-		return 1;
+-	if (!parent_ci || !child_ci)
++	if (parent_ci && child_ci) {
++		return memcmp(parent_ci->ci_master_key, child_ci->ci_master_key,
++			      EXT4_KEY_DESCRIPTOR_SIZE) == 0 &&
++			(parent_ci->ci_data_mode == child_ci->ci_data_mode) &&
++			(parent_ci->ci_filename_mode ==
++			 child_ci->ci_filename_mode) &&
++			(parent_ci->ci_flags == child_ci->ci_flags);
++	}
++
++	res = ext4_xattr_get(parent, EXT4_XATTR_INDEX_ENCRYPTION,
++			     EXT4_XATTR_NAME_ENCRYPTION_CONTEXT,
++			     &parent_ctx, sizeof(parent_ctx));
++	if (res != sizeof(parent_ctx))
++		return 0;
++
++	res = ext4_xattr_get(child, EXT4_XATTR_INDEX_ENCRYPTION,
++			     EXT4_XATTR_NAME_ENCRYPTION_CONTEXT,
++			     &child_ctx, sizeof(child_ctx));
++	if (res != sizeof(child_ctx))
+ 		return 0;
+ 
+-	return (memcmp(parent_ci->ci_master_key,
+-		       child_ci->ci_master_key,
+-		       EXT4_KEY_DESCRIPTOR_SIZE) == 0 &&
+-		(parent_ci->ci_data_mode == child_ci->ci_data_mode) &&
+-		(parent_ci->ci_filename_mode == child_ci->ci_filename_mode) &&
+-		(parent_ci->ci_flags == child_ci->ci_flags));
++	return memcmp(parent_ctx.master_key_descriptor,
++		      child_ctx.master_key_descriptor,
++		      EXT4_KEY_DESCRIPTOR_SIZE) == 0 &&
++		(parent_ctx.contents_encryption_mode ==
++		 child_ctx.contents_encryption_mode) &&
++		(parent_ctx.filenames_encryption_mode ==
++		 child_ctx.filenames_encryption_mode) &&
++		(parent_ctx.flags == child_ctx.flags);
+ }
+ 
+ /**
+diff --git a/fs/ext4/dir.c b/fs/ext4/dir.c
+index 046a5ef831e788f11979c2bd97beb8c3016ab2bb..075d1213761660c3b714232ec76a11f47756d2a9 100644
+--- a/fs/ext4/dir.c
++++ b/fs/ext4/dir.c
+@@ -114,6 +114,12 @@ static int ext4_readdir(struct file *file, struct dir_context *ctx)
+ 	int dir_has_error = 0;
+ 	struct ext4_str fname_crypto_str = {.name = NULL, .len = 0};
+ 
++	if (ext4_encrypted_inode(inode)) {
++		err = ext4_get_encryption_info(inode);
++		if (err && err != -ENOKEY)
++			return err;
++	}
++
+ 	if (is_dx_dir(inode)) {
+ 		err = ext4_dx_readdir(file, ctx);
+ 		if (err != ERR_BAD_DX_DIR) {
+@@ -160,8 +166,11 @@ static int ext4_readdir(struct file *file, struct dir_context *ctx)
+ 					index, 1);
+ 			file->f_ra.prev_pos = (loff_t)index << PAGE_CACHE_SHIFT;
+ 			bh = ext4_bread(NULL, inode, map.m_lblk, 0);
+-			if (IS_ERR(bh))
+-				return PTR_ERR(bh);
++			if (IS_ERR(bh)) {
++				err = PTR_ERR(bh);
++				bh = NULL;
++				goto errout;
++			}
+ 		}
+ 
+ 		if (!bh) {
+@@ -248,6 +257,12 @@ static int ext4_readdir(struct file *file, struct dir_context *ctx)
+ 					err = ext4_fname_disk_to_usr(inode,
+ 						NULL, de, &fname_crypto_str);
+ 					fname_crypto_str.len = save_len;
++					/*
++					 * Not a name this file system wrote:
++					 * skip it and list the others
++					 */
++					if (err == -EUCLEAN)
++						goto next;
+ 					if (err < 0)
+ 						goto errout;
+ 					if (!dir_emit(ctx,
+@@ -257,6 +272,7 @@ static int ext4_readdir(struct file *file, struct dir_context *ctx)
+ 						goto done;
+ 				}
+ 			}
++next:
+ 			ctx->pos += ext4_rec_len_from_disk(de->rec_len,
+ 						sb->s_blocksize);
+ 		}
+diff --git a/fs/ext4/ext4.h b/fs/ext4/ext4.h
+index 7232e2c8abf83e81b5dbb8b9154180e65f12e88c..51ee91a4e2a634fae9f4631e7deb35115985a096 100644
+--- a/fs/ext4/ext4.h
++++ b/fs/ext4/ext4.h
+@@ -2083,13 +2083,16 @@ extern struct kmem_cache *ext4_crypt_info_cachep;
+ bool ext4_valid_contents_enc_mode(uint32_t mode);
+ uint32_t ext4_validate_encryption_key_size(uint32_t mode, uint32_t size);
+ extern struct workqueue_struct *ext4_read_workqueue;
+-struct ext4_crypto_ctx *ext4_get_crypto_ctx(struct inode *inode);
++struct ext4_crypto_ctx *ext4_get_crypto_ctx(struct inode *inode,
++					    gfp_t gfp_flags);
+ void ext4_release_crypto_ctx(struct ext4_crypto_ctx *ctx);
+ void ext4_restore_control_page(struct page *data_page);
+ struct page *ext4_encrypt(struct inode *inode,
+-			  struct page *plaintext_page);
++			  struct page *plaintext_page,
++			  gfp_t gfp_flags);
+ int ext4_decrypt(struct page *page);
+ int ext4_encrypted_zeroout(struct inode *inode, struct ext4_extent *ex);
++extern const struct dentry_operations ext4_encrypted_d_ops;
+ 
+ #ifdef CONFIG_EXT4_FS_ENCRYPTION
+ int ext4_init_crypto(void);
+diff --git a/fs/ext4/ialloc.c b/fs/ext4/ialloc.c
+index b7d49d2ab74f74f99b069bb7efecdac45bdb6cff..e7f6b35fe625f66a4a415d9614dffbdf3dcbb584 100644
+--- a/fs/ext4/ialloc.c
++++ b/fs/ext4/ialloc.c
+@@ -1051,6 +1051,17 @@ got:
+ 	if (err)
+ 		goto fail_drop;
+ 
++	/*
++	 * Since the encryption xattr will always be unique, create it first so
++	 * that it's less likely to end up in an external xattr block and
++	 * prevent its deduplication.
++	 */
++	if (encrypt) {
++		err = ext4_inherit_context(dir, inode);
++		if (err)
++			goto fail_free_drop;
++	}
++
+ 	err = ext4_init_acl(handle, inode, dir);
+ 	if (err)
+ 		goto fail_free_drop;
+@@ -1072,12 +1083,6 @@ got:
+ 		ei->i_datasync_tid = handle->h_transaction->t_tid;
+ 	}
+ 
+-	if (encrypt) {
+-		err = ext4_inherit_context(dir, inode);
+-		if (err)
+-			goto fail_free_drop;
+-	}
+-
+ 	err = ext4_mark_inode_dirty(handle, inode);
+ 	if (err) {
+ 		ext4_std_error(sb, err);
+diff --git a/fs/ext4/inode.c b/fs/ext4/inode.c
+index 14be1eea1543803d0c35aa0090c9cd4aa3b6992f..c057b6ce57c414fc6a80ed5b43f8a12586a9b199 100644
+--- a/fs/ext4/inode.c
++++ b/fs/ext4/inode.c
+@@ -1443,6 +1443,8 @@ static void mpage_release_unused_pages(struct mpage_da_data *mpd,
+ 			BUG_ON(!PageLocked(page));
+ 			BUG_ON(PageWriteback(page));
+ 			if (invalidate) {
++				if (page_mapped(page))
++					clear_page_dirty_for_io(page);
+ 				block_invalidatepage(page, 0, PAGE_CACHE_SIZE);
+ 				ClearPageUptodate(page);
+ 			}
+@@ -1885,15 +1887,29 @@ static int ext4_writepage(struct page *page,
+ static int mpage_submit_page(struct mpage_da_data *mpd, struct page *page)
+ {
+ 	int len;
+-	loff_t size = i_size_read(mpd->inode);
++	loff_t size;
+ 	int err;
+ 
+ 	BUG_ON(page->index != mpd->first_page);
++	clear_page_dirty_for_io(page);
++	/*
++	 * We have to be very careful here!  Nothing protects writeback path
++	 * against i_size changes and the page can be writeably mapped into
++	 * page tables. So an application can be growing i_size and writing
++	 * data through mmap while writeback runs. clear_page_dirty_for_io()
++	 * write-protects our page in page tables and the page cannot get
++	 * written to again until we release page lock. So only after
++	 * clear_page_dirty_for_io() we are safe to sample i_size for
++	 * ext4_bio_write_page() to zero-out tail of the written page. We rely
++	 * on the barrier provided by TestClearPageDirty in
++	 * clear_page_dirty_for_io() to make sure i_size is really sampled only
++	 * after page tables are updated.
++	 */
++	size = i_size_read(mpd->inode);
+ 	if (page->index == size >> PAGE_CACHE_SHIFT)
+ 		len = size & ~PAGE_CACHE_MASK;
+ 	else
+ 		len = PAGE_CACHE_SIZE;
+-	clear_page_dirty_for_io(page);
+ 	err = ext4_bio_write_page(&mpd->io_submit, page, len, mpd->wbc, false);
+ 	if (!err)
+ 		mpd->wbc->nr_to_write--;
+@@ -2553,13 +2569,36 @@ retry:
+ 				done = true;
+ 			}
+ 		}
+-		ext4_journal_stop(handle);
++		/*
++		 * Caution: If the handle is synchronous,
++		 * ext4_journal_stop() can wait for transaction commit
++		 * to finish which may depend on writeback of pages to
++		 * complete or on page lock to be released.  In that
++		 * case, we have to wait until after after we have
++		 * submitted all the IO, released page locks we hold,
++		 * and dropped io_end reference (for extent conversion
++		 * to be able to complete) before stopping the handle.
++		 */
++		if (!ext4_handle_valid(handle) || handle->h_sync == 0) {
++			ext4_journal_stop(handle);
++			handle = NULL;
++		}
+ 		/* Submit prepared bio */
+ 		ext4_io_submit(&mpd.io_submit);
+ 		/* Unlock pages we didn't use */
+ 		mpage_release_unused_pages(&mpd, give_up_on_write);
+-		/* Drop our io_end reference we got from init */
+-		ext4_put_io_end(mpd.io_submit.io_end);
++		/*
++		 * Drop our io_end reference we got from init. We have
++		 * to be careful and use deferred io_end finishing if
++		 * we are still holding the transaction as we can
++		 * release the last reference to io_end which may end
++		 * up doing unwritten extent conversion.
++		 */
++		if (handle) {
++			ext4_put_io_end_defer(mpd.io_submit.io_end);
++			ext4_journal_stop(handle);
++		} else
++			ext4_put_io_end(mpd.io_submit.io_end);
+ 
+ 		if (ret == -ENOSPC && sbi->s_journal) {
+ 			/*
+@@ -3472,6 +3511,11 @@ static int ext4_block_truncate_page(handle_t *handle,
+ 	unsigned blocksize;
+ 	struct inode *inode = mapping->host;
+ 
++	/* If we are processing an encrypted inode during orphan list
++	 * handling */
++	if (ext4_encrypted_inode(inode) && !ext4_has_encryption_key(inode))
++		return 0;
++
+ 	blocksize = inode->i_sb->s_blocksize;
+ 	length = blocksize - (offset & (blocksize - 1));
+ 
+@@ -4614,6 +4658,16 @@ int ext4_setattr(struct dentry *dentry, struct iattr *attr)
+ 	if (error)
+ 		return error;
+ 
++	/* the end of the last block cannot be cleared without the key */
++	if ((ia_valid & ATTR_SIZE) && ext4_encrypted_inode(inode) &&
++	    S_ISREG(inode->i_mode)) {
++		error = ext4_get_encryption_info(inode);
++		if (error)
++			return error;
++		if (!ext4_has_encryption_key(inode))
++			return -ENOKEY;
++	}
++
+ 	if (is_quota_modification(inode, attr))
+ 		dquot_initialize(inode);
+ 	if ((ia_valid & ATTR_UID && !uid_eq(attr->ia_uid, inode->i_uid)) ||
+diff --git a/fs/ext4/ioctl.c b/fs/ext4/ioctl.c
+index a04a641c507efd25616ae89b9c40e3fa06206483..cbab6723e12d99155dd90e25a512a7faf056a8f8 100644
+--- a/fs/ext4/ioctl.c
++++ b/fs/ext4/ioctl.c
+@@ -643,7 +643,17 @@ resizefs_out:
+ 			goto encryption_policy_out;
+ 		}
+ 
++		err = mnt_want_write_file(filp);
++		if (err)
++			goto encryption_policy_out;
++
++		mutex_lock(&inode->i_mutex);
++
+ 		err = ext4_process_policy(&policy, inode);
++
++		mutex_unlock(&inode->i_mutex);
++
++		mnt_drop_write_file(filp);
+ encryption_policy_out:
+ 		return err;
+ #else
+diff --git a/fs/ext4/namei.c b/fs/ext4/namei.c
+index 1f143c9aa677d44647d07bb2888595348918f067..e1be89b8578e331ff48afa492694017634b45903 100644
+--- a/fs/ext4/namei.c
++++ b/fs/ext4/namei.c
+@@ -996,6 +996,12 @@ static int htree_dirblock_to_tree(struct file *dir_file,
+ 			/* Directory is encrypted */
+ 			err = ext4_fname_disk_to_usr(dir, hinfo, de,
+ 						     &fname_crypto_str);
++			if (err == -EUCLEAN) {
++				/* see ext4_readdir() */
++				fname_crypto_str.len = save_len;
++				err = 0;
++				continue;
++			}
+ 			if (err < 0) {
+ 				count = err;
+ 				goto errout;
+@@ -1233,9 +1239,9 @@ static inline int ext4_match(struct ext4_filename *fname,
+ 	if (unlikely(!name)) {
+ 		if (fname->usr_fname->name[0] == '_') {
+ 			int ret;
+-			if (de->name_len < 16)
++			if (de->name_len <= 32)
+ 				return 0;
+-			ret = memcmp(de->name + de->name_len - 16,
++			ret = memcmp(de->name + ((de->name_len - 17) & ~15),
+ 				     fname->crypto_buf.name + 8, 16);
+ 			return (ret == 0) ? 1 : 0;
+ 		}
+@@ -1547,6 +1553,26 @@ static struct dentry *ext4_lookup(struct inode *dir, struct dentry *dentry, unsi
+ 	struct ext4_dir_entry_2 *de;
+ 	struct buffer_head *bh;
+ 
++#ifdef CONFIG_EXT4_FS_ENCRYPTION
++	if (ext4_encrypted_inode(dir)) {
++		int res = ext4_get_encryption_info(dir);
++
++		/*
++		 * This should be a properly defined flag for
++		 * dentry->d_flags when we uplift this to the VFS.
++		 * d_fsdata is set to (void *) 1 if the dentry is
++		 * created while the directory was encrypted and we
++		 * have access to the key.
++		 */
++		dentry->d_fsdata = NULL;
++		if (ext4_encryption_info(dir))
++			dentry->d_fsdata = (void *) 1;
++		d_set_d_op(dentry, &ext4_encrypted_d_ops);
++		if (res && res != -ENOKEY)
++			return ERR_PTR(res);
++	}
++#endif
++
+ 	if (dentry->d_name.len > EXT4_NAME_LEN)
+ 		return ERR_PTR(-ENAMETOOLONG);
+ 
+@@ -1578,11 +1604,11 @@ static struct dentry *ext4_lookup(struct inode *dir, struct dentry *dentry, unsi
+ 		     S_ISLNK(inode->i_mode)) &&
+ 		    !ext4_is_child_context_consistent_with_parent(dir,
+ 								  inode)) {
+-			iput(inode);
+ 			ext4_warning(inode->i_sb,
+ 				     "Inconsistent encryption contexts: %lu/%lu\n",
+ 				     (unsigned long) dir->i_ino,
+ 				     (unsigned long) inode->i_ino);
++			iput(inode);
+ 			return ERR_PTR(-EPERM);
+ 		}
+ 	}
+diff --git a/fs/ext4/page-io.c b/fs/ext4/page-io.c
+index 411d07ac54a945f467fed987d722a6bfbe9e4aaf..81505382e4882d7b985758bf8de0b3d9db65b7ca 100644
+--- a/fs/ext4/page-io.c
++++ b/fs/ext4/page-io.c
+@@ -25,6 +25,7 @@
+ #include <linux/slab.h>
+ #include <linux/mm.h>
+ #include <linux/ratelimit.h>
++#include <linux/backing-dev.h>
+ 
+ #include "ext4_jbd2.h"
+ #include "xattr.h"
+@@ -488,9 +489,30 @@ int ext4_bio_write_page(struct ext4_io_submit *io,
+ 
+ 	if (ext4_encrypted_inode(inode) && S_ISREG(inode->i_mode) &&
+ 	    nr_to_submit) {
+-		data_page = ext4_encrypt(inode, page);
++		gfp_t gfp_flags = GFP_NOFS;
++
++		/*
++		 * Since bounce page allocation uses a mempool, we can only use
++		 * a waiting mask (i.e. request guaranteed allocation) on the
++		 * first page of the bio.  Otherwise it can deadlock.
++		 */
++		if (io->io_bio)
++			gfp_flags = GFP_NOWAIT | __GFP_NOWARN;
++	retry_encrypt:
++		data_page = ext4_encrypt(inode, page, gfp_flags);
+ 		if (IS_ERR(data_page)) {
+ 			ret = PTR_ERR(data_page);
++			if (ret == -ENOMEM &&
++			    (io->io_bio || wbc->sync_mode == WB_SYNC_ALL)) {
++				gfp_flags = GFP_NOFS;
++				if (io->io_bio)
++					ext4_io_submit(io);
++				else
++					gfp_flags |= __GFP_NOFAIL;
++				congestion_wait(BLK_RW_ASYNC, HZ/50);
++				ret = 0;
++				goto retry_encrypt;
++			}
+ 			data_page = NULL;
+ 			goto out;
+ 		}
+diff --git a/fs/ext4/readpage.c b/fs/ext4/readpage.c
+index 377b2355c1d4494e448f695a321d45ef76f85206..203e0c1a1a9de8846e4d267d8e3a83b352b4e103 100644
+--- a/fs/ext4/readpage.c
++++ b/fs/ext4/readpage.c
+@@ -279,7 +279,7 @@ int ext4_mpage_readpages(struct address_space *mapping,
+ 
+ 			if (ext4_encrypted_inode(inode) &&
+ 			    S_ISREG(inode->i_mode)) {
+-				ctx = ext4_get_crypto_ctx(inode);
++				ctx = ext4_get_crypto_ctx(inode, GFP_NOFS);
+ 				if (IS_ERR(ctx))
+ 					goto set_error_page;
+ 			}
+diff --git a/fs/sdcardfs/dentry.c b/fs/sdcardfs/dentry.c
+index 6e93f4979e3827466f206fc3207a6c9d80bcfb60..57ef21acd5b213ae1c21d437cd5064a50309bd76 100644
+--- a/fs/sdcardfs/dentry.c
++++ b/fs/sdcardfs/dentry.c
+@@ -60,6 +60,17 @@ static int sdcardfs_d_revalidate(struct dentry *dentry, unsigned int flags)
+ 	lower_dentry = lower_path.dentry;
+ 	lower_cur_parent_dentry = dget_parent(lower_dentry);
+ 
++	/* names below an encrypted directory change when its key arrives */
++	if (lower_dentry->d_flags & DCACHE_OP_REVALIDATE) {
++		err = lower_dentry->d_op->d_revalidate(lower_dentry, flags);
++		if (err <= 0) {
++			d_drop(dentry);
++			err = 0;
++			goto out;
++		}
++		err = 1;
++	}
++
+ 	spin_lock(&lower_dentry->d_lock);
+ 	if (d_unhashed(lower_dentry)) {
+ 		spin_unlock(&lower_dentry->d_lock);

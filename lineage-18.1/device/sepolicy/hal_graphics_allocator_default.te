@@ -1,0 +1,1 @@
+mtk_gpu_use(hal_graphics_allocator_default)

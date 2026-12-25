@@ -1,0 +1,9 @@
+debug.hwc.              u:object_r:mtk_hwc_prop:s0
+debug.pq.               u:object_r:mtk_pq_prop:s0
+gps.                    u:object_r:mtk_gps_prop:s0
+persist.mtk.wcn.        u:object_r:wmt_prop:s0
+persist.sys.pq.         u:object_r:mtk_pq_prop:s0
+ro.wlan.mtk.wifi.5g     u:object_r:nvram_prop:s0
+service.nvram_init      u:object_r:nvram_prop:s0
+service.wcn.            u:object_r:wmt_prop:s0
+soter.                  u:object_r:soter_prop:s0

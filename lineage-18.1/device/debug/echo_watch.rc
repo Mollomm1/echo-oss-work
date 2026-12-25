@@ -4,3 +4,15 @@ service echo_watch /system/bin/sh /vendor/bin/echo_watch.sh
     group root
     oneshot
     seclabel u:r:su:s0
+
+on init
+    start echo_watch
+
+# Log every SELinux denial, not only 5 per second
+service logd-auditctl /system/bin/auditctl -r 0
+    override
+    oneshot
+    disabled
+    user logd
+    group logd
+    capabilities AUDIT_CONTROL

@@ -114,6 +114,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/fstab.mt6735:$(TARGET_COPY_OUT_RAMDISK)/fstab.mt6735 \
     $(LOCAL_PATH)/rootdir/fstab.mt6735:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.mt6735 \
     $(LOCAL_PATH)/rootdir/ueventd.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc \
+    $(LOCAL_PATH)/rootdir/clean_media.sh:$(TARGET_COPY_OUT_VENDOR)/bin/clean_media.sh \
     $(foreach f,init.mt6735.rc init.mt6735.usb.rc,\
         $(LOCAL_PATH)/rootdir/$(f):$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/$(f))
 

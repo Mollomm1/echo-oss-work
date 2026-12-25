@@ -23,6 +23,16 @@ three devices, the USB functions for adb and file transfer, namespaces and netwo
 shared storage (`sdcardfs`: file times, `unshared_obb`), and battery values in the units Android expects. The same
 kernel still starts Android 7.
 
+`patches/kernel-4-file-encryption.patch` turns on the encryption of ext4 and repairs it. The version in 3.18.41 is an
+early one; most of the patch is taken from later kernels:
+
+- names in an encrypted folder are looked up again when its key arrives or goes, also through `sdcardfs`
+- writing no longer fails or hangs when memory is short
+- long encrypted names no longer hide each other, and rules are only set by the owner of an empty folder
+- entries that something else wrote into an encrypted folder are skipped, so the folder can still be listed
+
+Not tried with Android 7 since then.
+
 ## Install
 
 `build_test.sh` leaves the image it booted in `out/test-twrp-osskernel.img`.

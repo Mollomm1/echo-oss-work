@@ -1,0 +1,38 @@
+# mtk_nvdata_read(domain): the calibration data in /nvdata, which the stock drivers reach through /data/nvram
+define(`mtk_nvdata_read', `
+r_dir_file($1, nvdata_file)
+allow $1 nvram_data_file:lnk_file r_file_perms;
+')
+
+# mtk_nvram_client(domain): the same through the stock library, which first waits for nvram_daemon
+define(`mtk_nvram_client', `
+mtk_nvdata_read($1)
+get_prop($1, nvram_prop)
+allow $1 sysfs_boot_mode:file r_file_perms;
+')
+
+# mtk_gpu_use(domain): what the Mali driver needs besides the GPU itself
+define(`mtk_gpu_use', `
+allow $1 proc_ged:file rw_file_perms;
+allowxperm $1 proc_ged:file ioctl { 0x6700-0x67ff };
+allow $1 ion_device:chr_file w_file_perms;
+')
+
+# mtk_image_use(domain): the hardware that scales and converts pictures (MDP), with the colour settings of pq
+define(`mtk_image_use', `
+allow $1 { proc_m4u proc_mtk_cmdq }:file r_file_perms;
+allowxperm $1 proc_m4u:file ioctl { 0x6700-0x67ff };
+allowxperm $1 proc_mtk_cmdq:file ioctl { 0x7800-0x78ff };
+r_dir_file($1, proc_chip)
+allow $1 { sysfs_boot_mode sysfs_chip }:file r_file_perms;
+
+binder_use($1)
+allow $1 pq_service:service_manager find;
+binder_call($1, pq)
+binder_call(pq, $1)
+allow $1 pq:fd use;
+get_prop($1, mtk_pq_prop)
+# it sets properties to the values they have already
+dontaudit $1 property_socket:sock_file write;
+dontaudit $1 { default_prop mtk_pq_prop vendor_default_prop }:property_service set;
+')

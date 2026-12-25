@@ -1,0 +1,10 @@
+# Writes the temperature limits to the kernel and ends
+type thermal_manager, domain;
+type thermal_manager_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(thermal_manager)
+
+allow thermal_manager self:capability { chown fowner fsetid };
+allow thermal_manager thermal_manager_data_file:dir create_dir_perms;
+allow thermal_manager thermal_manager_data_file:file create_file_perms;
+allow thermal_manager { proc_mtkcooler proc_mtktz proc_thermal }:dir r_dir_perms;
+allow thermal_manager { proc_mtkcooler proc_mtktz proc_thermal }:file rw_file_perms;

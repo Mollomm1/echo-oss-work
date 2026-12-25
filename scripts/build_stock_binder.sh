@@ -21,8 +21,8 @@ for b in lib lib64; do
   for s in $SRC; do
     echo "$N/prebuilts/clang/host/linux-x86/clang-2690385/bin/clang++ -target ${T%24} $F -nostdlibinc -nostdinc++ $I -std=gnu++14 -O2 -fPIC -funwind-tables -fno-exceptions -fno-rtti \
       -DANDROID -DNDEBUG -D_USING_LIBCXX -D__ANDROID_API__=24 -fstack-protector-strong -Wno-everything -U_FORTIFY_SOURCE \
-      -c $O/src/libs/binder/$s -o $O/obj/$b/${s%.cpp}.o"
-  done | xargs -P "${JOBS:-6}" -d '\n' -n 1 sh -c
+      -c $s -o $O/obj/$b/${s%.cpp}.o"
+  done | (cd "$O/src/libs/binder" && xargs -P "${JOBS:-6}" -d '\n' -n 1 sh -c)  # short names, so that no path ends up inside
   RT=$(find "$C" -name "libclang_rt.builtins-$( [ $b = lib64 ] && echo aarch64 || echo arm)-android.a" | head -1)
   "$C/bin/clang++" --target=$T $F -shared -nostdlib -fuse-ld=lld -Wl,-soname,libbinder.so -Wl,--no-undefined \
     -Wl,--hash-style=both -Wl,-z,max-page-size=4096 -o "$O/$b/libbinder.so" "$O/obj/$b"/*.o \

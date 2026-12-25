@@ -1,0 +1,9 @@
+# Calculates the battery level for the kernel
+type fuelgauged, domain;
+type fuelgauged_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(fuelgauged)
+
+allow fuelgauged self:netlink_socket create_socket_perms_no_ioctl;
+allow fuelgauged self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+allow fuelgauged adc_device:chr_file rw_file_perms;
+allow fuelgauged kmsg_device:chr_file w_file_perms;

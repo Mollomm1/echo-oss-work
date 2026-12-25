@@ -1,0 +1,6 @@
+allow init { nvdata_file protect_f_data_file protect_s_data_file }:dir mounton;
+allow init proc:file setattr;
+# lineage-iosched.rc
+allow init sysfs_mmc_scheduler:file { setattr w_file_perms };
+# for cgroups of newer kernels
+dontaudit init sysfs:dir create;

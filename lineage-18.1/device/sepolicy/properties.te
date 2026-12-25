@@ -1,0 +1,4 @@
+# On phones that came with Android 8 or older, these programs miss the right to read a few properties of Android 11
+get_prop({ bootanim system_server }, userspace_reboot_exported_prop)
+get_prop(system_server, userspace_reboot_config_prop)
+get_prop({ appdomain system_server zygote }, exported_camera_prop)

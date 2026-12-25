@@ -1,0 +1,12 @@
+# clean_media.sh: clears /data/media/0 before the keys of the first start are made
+type clean_media, domain;
+type clean_media_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(clean_media)
+
+allow clean_media vendor_shell_exec:file rx_file_perms;
+allow clean_media vendor_toolbox_exec:file rx_file_perms;
+# after formatting, the files have no label or the one of the recovery
+allow clean_media { media_rw_data_file unlabeled }:dir { rw_dir_perms reparent rename rmdir };
+allow clean_media { media_rw_data_file unlabeled }:{ file lnk_file } { getattr unlink };
+allowxperm clean_media { media_rw_data_file unlabeled }:dir ioctl FS_IOC_GETFLAGS;
+allow clean_media { system_data_file system_data_root_file unencrypted_data_file }:dir { getattr search };

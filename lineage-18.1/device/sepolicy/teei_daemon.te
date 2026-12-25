@@ -1,0 +1,10 @@
+# Loads the trusted apps of the secure chip and stores files for them
+type teei_daemon, domain;
+type teei_daemon_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(teei_daemon)
+
+allow teei_daemon { teei_client_device teei_config_device teei_rpmb_device teei_vfs_device ut_keymaster_device }:chr_file rw_file_perms;
+allow teei_daemon teei_data_file:dir create_dir_perms;
+allow teei_daemon teei_data_file:file create_file_perms;
+r_dir_file(teei_daemon, vendor_file)
+set_prop(teei_daemon, soter_prop)

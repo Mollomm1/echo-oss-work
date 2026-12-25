@@ -6,3 +6,10 @@
 # service at the start of every video. The decoder works without it. (mov r0/w0, #-38; return)
 vendor/lib/libgui_ext.so 0xdf00 2de9f04f9fb0 6ff025007047
 vendor/lib64/libgui_ext.so 0x110c0 fc6fbaa9fa6701a9 a0048012c0035fd6
+
+# teei_daemon loads the trusted apps of the secure chip once /data can be used. It knows unencrypted data and the disk
+# encryption of Android 7, and waited forever with the file encryption used here (ro.crypto.state=encrypted from the
+# start). Now "encrypted" is accepted in place of "unencrypted"; it then still waits for soter.encrypt.state=OK, set by
+# init.mt6735.rc. Start the daemon only after mount_all: with an empty ro.crypto.state it tells the key service that
+# the phone was just reset, and the service deletes the keys it stores itself.
+vendor/bin/stock7/teei_daemon 0x55c7 756e656e6372797074656400 656e63727970746564000000

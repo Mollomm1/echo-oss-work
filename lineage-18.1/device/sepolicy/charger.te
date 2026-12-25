@@ -1,0 +1,5 @@
+# The light behind the battery picture
+allow charger sysfs_leds:dir search;
+allow charger sysfs_leds:file rw_file_perms;
+# it looks through /dev for a newer kind of display driver
+dontaudit charger device:dir read;

@@ -1,3 +1,0 @@
-type proc_ged, fs_type, proc_type;
-allow { appdomain -isolated_app } proc_ged:file rw_file_perms;
-allow { bootanim surfaceflinger system_server mediaserver mediacodec hal_graphics_composer_default hal_graphics_allocator_default hal_camera_default } proc_ged:file rw_file_perms;

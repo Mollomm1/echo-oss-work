@@ -1,3 +1,45 @@
+diff --git a/healthd/healthd_draw.cpp b/healthd/healthd_draw.cpp
+index 50eee19..6b46aa8 100644
+--- a/healthd/healthd_draw.cpp
++++ b/healthd/healthd_draw.cpp
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++#include <android-base/file.h>
+ #include <android-base/stringprintf.h>
+ #include <batteryservice/BatteryService.h>
+ #include <cutils/klog.h>
+@@ -92,8 +93,12 @@ void HealthdDraw::redraw_screen(const animation* batt_anim, GRSurface* surf_unkn
+ }
+ 
+ void HealthdDraw::blank_screen(bool blank) {
++    // Some kernels keep the light on behind a blank screen, and off behind a used one
++    const char* light = "/sys/class/leds/lcd-backlight/brightness";
++    if (blank) android::base::WriteStringToFile("0", light);
+     if (!graphics_available) return;
+     gr_fb_blank(blank);
++    if (!blank) android::base::WriteStringToFile("100", light);
+ }
+ 
+ void HealthdDraw::clear_screen(void) {
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index 7893166..6a11437 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -586,8 +586,10 @@ static Result<void> queue_fs_event(int code, bool userdata_remount) {
+         if (android::gsi::IsGsiRunning()) {
+             return Error() << "cannot wipe within GSI";
+         }
+-        PLOG(ERROR) << "fs_mgr_mount_all suggested recovery, so wiping data via recovery.";
+-        const std::vector<std::string> options = {"--wipe_data", "--reason=fs_mgr_mount_all" };
++        // Any partition that fails to mount or format gets here, not only /data, so do not erase
++        // the data of the user without asking.
++        PLOG(ERROR) << "fs_mgr_mount_all suggested recovery, so offering to wipe data there.";
++        const std::vector<std::string> options = {"--prompt_and_wipe_data", "--reason=fs_mgr_mount_all" };
+         return reboot_into_recovery(options);
+         /* If reboot worked, there is no return. */
+     } else if (code == FS_MGR_MNTALL_DEV_FILE_ENCRYPTED) {
 diff --git a/libvndksupport/linker.cpp b/libvndksupport/linker.cpp
 index 30b9c2e..af6bbc3 100644
 --- a/libvndksupport/linker.cpp

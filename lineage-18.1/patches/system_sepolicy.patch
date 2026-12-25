@@ -1,0 +1,34 @@
+diff --git a/prebuilts/api/30.0/public/cameraserver.te b/prebuilts/api/30.0/public/cameraserver.te
+index 13ef1f7..3ae21d7 100644
+--- a/prebuilts/api/30.0/public/cameraserver.te
++++ b/prebuilts/api/30.0/public/cameraserver.te
+@@ -17,8 +17,10 @@ allow cameraserver ion_device:chr_file rw_file_perms;
+ # Talk with graphics composer fences
+ allow cameraserver hal_graphics_composer:fd use;
+ 
+-add_service(cameraserver, cameraserver_service)
+-add_hwservice(cameraserver, fwk_camera_hwservice)
++# With the camera interface HAL1 (TARGET_HAS_LEGACY_CAMERA_HAL1), the camera service runs in mediaserver.
++# fwk_camera_hwservice: see camera_service_server.te
++allow { cameraserver mediaserver } cameraserver_service:service_manager { add find };
++neverallow { domain -cameraserver -mediaserver } cameraserver_service:service_manager add;
+ 
+ allow cameraserver activity_service:service_manager find;
+ allow cameraserver appops_service:service_manager find;
+diff --git a/public/cameraserver.te b/public/cameraserver.te
+index 13ef1f7..3ae21d7 100644
+--- a/public/cameraserver.te
++++ b/public/cameraserver.te
+@@ -17,8 +17,10 @@ allow cameraserver ion_device:chr_file rw_file_perms;
+ # Talk with graphics composer fences
+ allow cameraserver hal_graphics_composer:fd use;
+ 
+-add_service(cameraserver, cameraserver_service)
+-add_hwservice(cameraserver, fwk_camera_hwservice)
++# With the camera interface HAL1 (TARGET_HAS_LEGACY_CAMERA_HAL1), the camera service runs in mediaserver.
++# fwk_camera_hwservice: see camera_service_server.te
++allow { cameraserver mediaserver } cameraserver_service:service_manager { add find };
++neverallow { domain -cameraserver -mediaserver } cameraserver_service:service_manager add;
+ 
+ allow cameraserver activity_service:service_manager find;
+ allow cameraserver appops_service:service_manager find;

@@ -1,0 +1,18 @@
+# Checks the calibration data in /nvdata at each start and repairs it from the partition nvram
+type nvram_daemon, domain;
+type nvram_daemon_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(nvram_daemon)
+
+allow nvram_daemon self:capability { chown fowner fsetid };
+allow nvram_daemon nvdata_file:dir create_dir_perms;
+allow nvram_daemon nvdata_file:file create_file_perms;
+allow nvram_daemon nvram_data_file:lnk_file r_file_perms;
+allow nvram_daemon block_device:dir search;
+allow nvram_daemon nvram_device:blk_file rw_file_perms;
+allow nvram_daemon adc_device:chr_file rw_file_perms;
+allow nvram_daemon sensors_device:chr_file r_file_perms;
+allow nvram_daemon sysfs_boot_mode:file r_file_perms;
+set_prop(nvram_daemon, nvram_prop)
+
+# It copies /fstab* to /nvdata with a shell. There is no such file since Android 10.
+dontaudit nvram_daemon shell_exec:file rx_file_perms;

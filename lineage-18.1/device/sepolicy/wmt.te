@@ -1,0 +1,15 @@
+# wmt_loader and wmt_launcher: start the chip for Wi-Fi, Bluetooth and GPS and load its firmware
+type wmt, domain;
+type wmt_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(wmt)
+
+allow wmt self:capability chown;
+allow wmt wmt_device:chr_file rw_file_perms;
+allow wmt proc_wmt:file { rw_file_perms setattr };
+r_dir_file(wmt, vendor_file)
+set_prop(wmt, wmt_prop)
+
+# The service wlan_on: a shell of its own that switches the Wi-Fi part on
+type wlan_on, domain;
+domain_trans(init, vendor_shell_exec, wlan_on)
+allow wlan_on wmt_device:chr_file w_file_perms;

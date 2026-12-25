@@ -1,5 +1,0 @@
-# All stock MediaTek services share this domain. It is not restricted yet.
-type mtk_stock, domain;
-type mtk_stock_exec, exec_type, vendor_file_type, file_type;
-init_daemon_domain(mtk_stock)
-userdebug_or_eng(`permissive mtk_stock;')

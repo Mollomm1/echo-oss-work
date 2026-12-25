@@ -1,0 +1,4 @@
+# The camera service runs in mediaserver, because the camera library has the interface HAL1. The rules for that are in
+# LineageOS (legacy-camera-hal1), repaired by lineage-18.1/patches/{device_lineage,system}_sepolicy.patch.
+mtk_gpu_use(mediaserver)
+get_prop(mediaserver, exported_camera_prop)
