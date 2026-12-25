@@ -1,0 +1,14 @@
+#!/bin/sh
+# Every phone has its own address and calibration for the Wi-Fi, in the partition
+# "nvdata" of the stock system. The driver reads them from a file, so copy it to
+# memory at every start. Nothing is written to the partition.
+set -e
+umask 077
+mkdir -p /run/moon-nvram /run/moon-nvdata
+for d in /sys/class/block/*/uevent; do
+	grep -qx PARTNAME=nvdata "$d" && part=/dev/$(sed -n 's/^DEVNAME=//p' "$d")
+done
+[ -b "${part:-}" ] || { echo "no partition nvdata"; exit 1; }
+mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$part" /run/moon-nvdata
+trap 'umount /run/moon-nvdata' EXIT
+cp /run/moon-nvdata/APCFG/APRDEB/WIFI /run/moon-nvram/WIFI

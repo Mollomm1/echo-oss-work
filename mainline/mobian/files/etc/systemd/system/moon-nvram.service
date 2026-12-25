@@ -1,0 +1,14 @@
+[Unit]
+Description=Address and calibration of the Wi-Fi of this phone
+# an image made with NVRAM= has the files in this directory instead of a link
+ConditionPathIsSymbolicLink=/usr/lib/firmware/mediatek/mt6735/nvram
+DefaultDependencies=no
+Before=systemd-udev-trigger.service systemd-modules-load.service sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/moon-nvram
+
+[Install]
+WantedBy=sysinit.target

@@ -13,8 +13,9 @@ size=$(stat -c %s "$img"); mb=$((size / 1048576)); n=$((mb / parts))
 [ $((n * parts * 1048576)) = "$size" ] || { echo "image size is not a multiple of $parts MiB"; exit 1; }
 adb shell "grep -q PARTNAME=userdata /sys/block/mmcblk0/mmcblk0p23/uevent && [ -b $dev ]" || { echo "wrong partition table"; exit 1; }
 adb shell "sync; umount /sdcard; umount /data; ! grep -qE 'userdata|mmcblk0p23' /proc/mounts" || { echo "userdata is in use"; exit 1; }
+pack() { if command -v pigz >/dev/null; then pigz -1 -p 2; else gzip -1; fi; }
 each() { local p=() i; for i in $(seq 0 $((parts - 1))); do "$1" "$i" & p+=($!); done; for i in "${p[@]}"; do wait "$i" || return 1; done; }
-write() { dd if="$img" bs=1M skip=$(($1 * n)) count=$n status=none | pigz -1 -p 2 | adb shell -T "gzip -dc | dd of=$dev bs=1M seek=$(($1 * n)) conv=notrunc 2>/dev/null"; }
+write() { dd if="$img" bs=1M skip=$(($1 * n)) count=$n status=none | pack | adb shell -T "gzip -dc | dd of=$dev bs=1M seek=$(($1 * n)) conv=notrunc 2>/dev/null"; }
 here() { dd if="$img" bs=1M skip=$(($1 * n)) count=$n status=none | md5sum | cut -c1-32 > "$tmp/here$1"; }
 there() { adb shell "dd if=$dev bs=1M skip=$(($1 * n)) count=$n 2>/dev/null | md5sum" | cut -c1-32 > "$tmp/there$1"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT

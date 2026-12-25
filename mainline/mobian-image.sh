@@ -6,7 +6,8 @@
 #   SSH_KEY=file    public key that may log in as mobian over USB
 #   NVRAM=dir       Wi-Fi/Bluetooth calibration of this very phone (WIFI,
 #                   BT_Addr). It holds the phone's addresses: images made with
-#                   it are private.
+#                   it are private. Without it, the phone reads its own from
+#                   the partition "nvdata" at every start.
 #   FIRMWARE=dir    vendor/firmware of the stock system
 #   TIMEZONE=name   such as Europe/Paris (default: UTC)
 set -euo pipefail
@@ -72,12 +73,16 @@ done
 # the settings in /etc/skel also for the user that exists already
 cp -r "$here/mobian/files/etc/skel/." "$root/home/mobian/"
 in_root chown -R mobian:mobian /home/mobian
-install -d "$root/usr/lib/firmware/mediatek/mt6735/nvram"
+install -d "$root/usr/lib/firmware/mediatek/mt6735"
 for f in ROMv2_lm_patch_1_0_hdr.bin ROMv2_lm_patch_1_1_hdr.bin WIFI_RAM_CODE_6735 WMT_SOC.cfg; do
 	install -m644 "$FIRMWARE/$f" "$root/usr/lib/firmware/mediatek/mt6735/"
 done
 if [ -n "${NVRAM:-}" ]; then
+	install -d "$root/usr/lib/firmware/mediatek/mt6735/nvram"
 	install -m600 "$NVRAM"/* "$root/usr/lib/firmware/mediatek/mt6735/nvram/"
+else
+	# moon-nvram.service gets them from the phone at every start
+	ln -s /run/moon-nvram "$root/usr/lib/firmware/mediatek/mt6735/nvram"
 fi
 rm -rf "$root/usr/lib/modules"; mkdir -p "$root/usr/lib/modules"
 cp -r "$MODULES"/lib/modules/* "$root/usr/lib/modules/"
@@ -112,6 +117,10 @@ else
 fi
 rm -f "$root"/etc/ssh/ssh_host_*; : > "$root/etc/machine-id"
 rm -rf "$root"/var/cache/apt/archives/*.deb "$root"/var/lib/apt/lists/* "$root/tmp/"* "$root/var/log/journal"
+
+# The font lists of the packages count as outdated, because the archive rounds
+# the times of the directories. Without this the first program makes new ones.
+in_root fc-cache -sf
 
 # all caches are up to date: without this the first start runs ldconfig and others
 in_root ldconfig

@@ -3588,21 +3588,57 @@ index 74b0268db6..b162d9aba5 100644
  			     bool pairwise,
  #endif
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c
-index 132cde2c2e..4816a9df52 100644
+index 132cde2c2e..987b72a915 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/platform.c
-@@ -121,7 +121,11 @@
+@@ -106,6 +106,7 @@
+ #include <linux/types.h>
+ #include <linux/module.h>
+ #include <linux/fs.h>
++#include <linux/firmware.h>
+ 
+ #include <linux/uaccess.h>
+ 
+@@ -121,7 +122,11 @@
  *                              C O N S T A N T S
  ********************************************************************************
  */
 +#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6735
-+#define WIFI_NVRAM_FILE_NAME   "/lib/firmware/mediatek/mt6735/nvram/WIFI"
++#define WIFI_NVRAM_FILE_NAME   "mediatek/mt6735/nvram/WIFI"
 +#else
  #define WIFI_NVRAM_FILE_NAME   "/etc/firmware/nvram/WIFI"
 +#endif
  #define WIFI_NVRAM_CUSTOM_NAME "/etc/firmware/nvram/WIFI_CUSTOM"
  
  /*******************************************************************************
+@@ -376,7 +381,26 @@ void wlanUnregisterNotifier(void)
+ /*----------------------------------------------------------------------------*/
+ static int nvram_read(char *filename, char *buf, ssize_t len, int offset)
+ {
+-#if CFG_SUPPORT_NVRAM
++#if CFG_SUPPORT_NVRAM && defined(CONFIG_MTK_COMBO_CHIP_CONSYS_6735)
++	/*
++	 * Kernel threads do not see the files of the running system since
++	 * Linux 7.0, but the firmware loader does.
++	 */
++	const struct firmware *fw;
++	int ret = -1;
++
++	if (request_firmware_direct(&fw, filename, NULL)) {
++		DBGLOG(INIT, WARN, "no calibration: %s\n", filename);
++		return -1;
++	}
++	if (offset >= 0 && len >= 0 && offset + len <= fw->size) {
++		memcpy(buf, fw->data + offset, len);
++		ret = len;
++	}
++	release_firmware(fw);
++
++	return ret;
++#elif CFG_SUPPORT_NVRAM
+ 	struct file *fd;
+ 	int retLen = -1;
+ 
 diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
 index 282de9ef4e..396d1096ca 100644
 --- a/drivers/mmc/host/mtk-sd.c

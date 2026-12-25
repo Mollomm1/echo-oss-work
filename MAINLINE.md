@@ -14,7 +14,7 @@ First installed on 2026-12-23. This is an experiment, not a phone for daily use.
 | Internal storage (HS200) | works, about 140 MB/s |
 | USB network to a computer, SSH, serial console | work |
 | All four processor cores, speed changes with the load | work |
-| Wi-Fi | works, about 5 MB/s. Appears about 30 s after the start |
+| Wi-Fi | works, about 5 MB/s, with the phone's own address. Appears about 30 s after the start |
 | Bluetooth | the controller starts; no device was connected yet |
 | Battery and charging | work: level, voltage, current, temperature. Charges to 4.40 V like Android |
 | Accelerometer, light sensor | work |
@@ -35,15 +35,22 @@ First installed on 2026-12-23. This is an experiment, not a phone for daily use.
 Deletes Android and everything on the phone. TWRP stays in `recovery` and is the way back. Make a backup first
 ([RESTORE.md](RESTORE.md)).
 
-1. Start TWRP, connect USB. The battery needs 10 %.
-2. `mainline/install.sh --delete-android`
+With the archive from the releases, on a computer with Linux and `adb`:
 
-It writes the image to `userdata`, compares it, empties `system`, starts Mobian once from memory, and only if that
-works writes `boot`. Mobian uses `userdata` and `system` together as one file system of 13.8 GB. In TWRP both now look
-damaged. That is normal; do not let TWRP format or repair them.
+1. Start TWRP, connect USB, charge the battery to 30 %.
+2. `tar -xf mobian-VERSION-V4701_FR1.tar.xz`, then `./install.sh --delete-everything` in the new folder.
 
-The login is `mobian` with the PIN `1234`: change it. There are no automatic update checks, open "Software" or use
-`sudo apt update && sudo apt upgrade`. The kernel is not a package, so it is not updated that way.
+It writes the image to `userdata` and compares it, empties the start of `system`, and writes `boot`.
+
+With an image for development (made with `SSH_KEY`): `mainline/install.sh --delete-android`. It starts Mobian once from
+memory, and only if that works writes `boot`.
+
+Mobian uses `userdata` and `system` together as one file system of 13.8 GB. In TWRP both now look damaged. That is
+normal; do not let TWRP format or repair them.
+
+The login is `mobian` with the PIN `1234`: change it in the terminal with `sudo passwd mobian`. There are no automatic
+update checks, open "Software" or use `sudo apt update && sudo apt upgrade`. The kernel is not a package, so it is not
+updated that way.
 
 Back to Android: TWRP > Wipe > Format Data, restart TWRP, install the LineageOS zip.
 
@@ -66,9 +73,12 @@ Needs clang/lld 18, `mmdebstrap`, `qemu-user` for aarch64, and about 25 GB.
   compiled; it belongs in `out/mainline-extra/bin`.
 - The stock system must be unpacked into `out/stock-system` (Wi-Fi firmware).
 - `out/mobian/nvram` holds `WIFI`, `WIFI_CUSTOM` and `BT_Addr` from `/APCFG/APRDEB` of the phone's `nvdata` partition.
+  Without `NVRAM`, `moon-nvram.service` reads this phone's own Wi-Fi address and calibration at every start.
 - `SSH_KEY` makes an image for development: this key may log in over USB and `sudo` asks for no password.
 
 **Never share an image made with `NVRAM` or `SSH_KEY`**: it holds the addresses of the phone, or an open door.
+`mainline/release.sh out/release/packages.tar` builds one without them, looks for private data and packs it with the
+installer (`install-release.sh`).
 
 ## Test
 
@@ -105,7 +115,8 @@ Bluetooth) comes from [frank-w](https://github.com/frank-w/BPI-Router-Linux) and
 - the device tree, the LCD panel (HX8394F), battery gauge, charger, sound, thermal sensor, and speeds of the processor
 - start of the other three cores (`smp_mt6735.c`)
 - eMMC: the MT6735M needs its own entry in `mtk-sd.c`. With the one of similar chips, HS200 stalled or reported checksum errors
-- the MT6735 in the MT6625L driver
+- the MT6735 in the MT6625L driver. It reads the calibration through the firmware loader: since Linux 7.0, kernel threads
+  can not open files of the running system, and the driver silently made up a new address at every start
 - a kernel log that survives a crash from the first moment (`earlycon=ramoops`)
 
 Not ready for upstream: marks for debugging in `head.S`, addresses of this phone in common code, and
