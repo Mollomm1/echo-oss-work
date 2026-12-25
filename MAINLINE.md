@@ -10,17 +10,20 @@ First installed on 2026-12-23. This is an experiment, not a phone for daily use.
 | Part | State |
 |---|---|
 | Boot from the internal storage (15 s, plus 10 s in the bootloader), display, touch, buttons, rotation | work |
-| GPU (Mali-T720, Panfrost) | works; the compositor draws with it, most programs draw with the processor |
+| GPU (Mali-T720, Panfrost) | works; the compositor and the web browser use it, most programs draw with the processor |
 | Internal storage (HS200) | works, about 140 MB/s |
 | USB network to a computer, SSH, serial console | work |
 | All four processor cores, speed changes with the load | work |
-| Wi-Fi | finds networks; nobody has logged in to one yet. Appears about 30 s after the start |
+| Wi-Fi | works, about 5 MB/s. Appears about 30 s after the start |
 | Bluetooth | the controller starts; no device was connected yet |
-| Battery and charging | work, but the charge shown is far too high: 39 % when TWRP showed 11 % |
+| Battery and charging | work: level, voltage, current, temperature. Charges to 4.40 V like Android |
 | Accelerometer, light sensor | work |
 | Forced restart (hold POWER for about 10 s), restart when the system hangs | work |
 | Torch, vibration, switching off | not tried by hand |
-| Sound (speaker, microphone, headset, Bluetooth) | **missing** |
+| Sound output | works, confirmed by ear |
+| Microphone, change to the headphones when one is plugged in | work in measurements |
+| Headset microphone | implemented, not tried |
+| Headset buttons, sound over Bluetooth | missing / not tried |
 | Standby | **switched off**, the battery empties with the screen off too |
 | Cameras, GPS, fingerprint reader | no drivers |
 | Modem (SIM, calls, mobile data) | not supported |
@@ -54,10 +57,11 @@ Needs clang/lld 18, `mmdebstrap`, `qemu-user` for aarch64, and about 25 GB.
     mainline/images.sh                             # boot images
     mainline/mobian-packages.sh out/mobian/packages.tar
     mainline/build-phoc.sh deps; mainline/build-phoc.sh deb
+    mainline/build-gtk.sh deps; mainline/build-gtk.sh deb
     SSH_KEY=out/mobian/dev-key.pub NVRAM=out/mobian/nvram \
         mainline/mobian-image.sh out/mobian/packages.tar out/mobian/mobian.img
 
-- `DEBIAN` is a folder with an arm64 Debian that has gcc; `build-phoc.sh` takes one from `$ROOT`.
+- `DEBIAN` is a folder with an arm64 Debian that has gcc; `build-phoc.sh` and `build-gtk.sh` take one from `$ROOT`.
 - `out/mainline-busybox` is the program of Debian's `busybox-static` for arm64. `tools/rebootto.c` says how it is
   compiled; it belongs in `out/mainline-extra/bin`.
 - The stock system must be unpacked into `out/stock-system` (Wi-Fi firmware).
@@ -98,7 +102,7 @@ of [Sonya Sireneva](https://gitlab.com/sleirsgoevy/mt6735-linux), moved to 7.3.1
 Bluetooth) comes from [frank-w](https://github.com/frank-w/BPI-Router-Linux) and is fetched by `setup.sh`.
 `patches/mainline-2-echo-moon.patch` adds the phone:
 
-- the device tree, the LCD panel (HX8394F), battery gauge, charger, thermal sensor, and speeds of the processor
+- the device tree, the LCD panel (HX8394F), battery gauge, charger, sound, thermal sensor, and speeds of the processor
 - start of the other three cores (`smp_mt6735.c`)
 - eMMC: the MT6735M needs its own entry in `mtk-sd.c`. With the one of similar chips, HS200 stalled or reported checksum errors
 - the MT6735 in the MT6625L driver
@@ -131,6 +135,60 @@ GTK 4 programs draw with the processor (`GSK_RENDERER=cairo`), because it is the
 | `ngl` on the GPU, with `MESA_GLES_VERSION_OVERRIDE=3.0` | 10.5 |
 | the old GL renderer for OpenGL ES 2, in a patched GTK | 14.1 |
 | the same without blurred shadows | 17.8 |
-| **cairo without blurred shadows** (`gtk-4.0/gtk.css`) | **20-22** |
+| cairo without blurred shadows (`gtk-4.0/gtk.css`) | 20-22 |
+| **the same on all four cores** (`mobian/patches/gtk4-cairo-threads.patch`) | **44** |
+
+The patch cuts the frame into strips that the cores draw at the same time. The pictures of ten programs were compared
+with the ones of the original GTK. `GSK_CAIRO_THREADS=1` switches it off. An update of GTK by Debian replaces the
+patched library, and programs are slower again.
+
+**Epiphany** (web browser): `/usr/local/bin/epiphany` starts it with `GSK_RENDERER=ngl` and
+`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`. The processor then draws the page, and the GPU moves it on the screen.
+Without OpenGL in GTK, WebKit drew the whole page again for every frame:
+
+| | before | now |
+|---|---|---|
+| Scrolling a news feed | 6 frames/s | 57-59 |
+| Scrolling an article | 45 frames/s | 57-59 |
+| Loading a long article | 7.3 s | 4.7 s |
+
+The faster loading comes from `fonts/conf.d/05-moon-fewer-fonts.conf`. Every new process looks through the list of all
+fonts, and Mobian brings 2,700. The file hides the thin, black and condensed versions of the Noto fonts; 577 remain,
+with regular and bold for every script. The speed of JavaScript is that of the processor and did not change.
 
 Firefox draws with the processor too: on the GPU it was slower (10 instead of 14 frames/s) and made the GPU hang.
+
+## Sound
+
+The driver for the sound unit of the MT6735 (`sound/soc/mediatek/mt6735`) and the one for the codec in the PMIC
+(`sound/soc/codecs/mt6328.c`) are new. The files for ALSA's use case manager in
+`mobian/files/usr/share/alsa/ucm2/MediaTek/mt6735-mt6328` tell PipeWire about the outputs and microphones.
+
+- The gains are Android's: speaker 8 dB, headphones 0 dB, microphone 18 dB. PipeWire sets the volume.
+- One stereo converter feeds the speaker and the headphones. The speaker is connected to the left channel only, so the
+  chip mixes both channels for it.
+- A plug is detected by a pin (GPIO6); then PipeWire changes to the headphones and back, each with its own volume. The
+  PMIC finds out whether the plug has a microphone.
+
+It was developed without making a sound, on purpose: tones through PipeWire came back complete over loops
+inside of the chips, also with all cores busy. The voltage at the headphone output was measured with the ADC of the PMIC
+and follows the signal up to the full level. Playing music came last, and works.
+
+## Battery
+
+`drivers/power/supply/mt6328-battery.c` counts the charge with the counter of the PMIC, and corrects it slowly with the
+open circuit voltage. The level is kept in the clock (RTC) while the phone is off.
+
+- Charging goes to 4.40 V, as in the stock system; the curve of the battery ends there. The usual 4.20 V are
+  only about 80 % of it.
+- The driver decides when the battery is full: the charger measures the current of the whole phone and would never
+  stop. It ends at 100 mA, and starts again at 4.30 V, about 93 %. Meanwhile the phone runs from the battery.
+- Below 0 and above 50 degrees, the driver switches the charger off.
+- `echo inhibit-charge > /sys/class/power_supply/mt6328-battery/charge_behaviour` stops charging, `auto` allows it.
+- A USB port gives 500 mA; up to 400 of them reach the battery when the phone idles with the screen off.
+- TWRP is no reference: it shows the level that Android or Mobian stored last and does not measure.
+
+Measured on a used battery, over a charge from 72 to 100 % and an hour of discharge: the internal resistance is 0.5 Ohm.
+In a second charge, the level from the voltage and the counted one then differed by 1-2 %, for some minutes by 3 %. Below
+70 % nothing was measured. With the screen off and nothing to do, the phone takes 150 mA: without standby, the battery
+lasts about 12 hours.

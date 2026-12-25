@@ -1,0 +1,788 @@
+Description: Draw with several threads in the cairo renderer
+ The frame is cut into strips, and every processor core draws strips. What is
+ not ready for several threads takes a lock, or makes the renderer draw the
+ frame again with one thread. GSK_CAIRO_THREADS=1 switches the threads off.
+ .
+ Also less work for every thread: nodes outside of the clip are left out,
+ borders of one color without round corners are drawn as rectangles, only the
+ ends of a rounded clip use a mask, and the converted pixels of textures are
+ kept (24 MB at most).
+ .
+ The picture is the same as before, apart from a shadow and a row of text at
+ the edge of a clip that the original leaves out.
+Author: ECHO Moon port <moon@localhost>
+Forwarded: no
+
+--- a/gsk/gskcairorenderer.c
++++ b/gsk/gskcairorenderer.c
+@@ -21,10 +21,12 @@
+ #include "config.h"
+ 
+ #include "gskcairorenderer.h"
++#include "gskcairorendererprivate.h"
+ 
+ #include "gskdebugprivate.h"
+ #include "gskrendererprivate.h"
+ #include "gskrendernodeprivate.h"
++#include "gdk/gdkcairoprivate.h"
+ #include "gdk/gdkcolorstateprivate.h"
+ #include "gdk/gdkdrawcontextprivate.h"
+ #include "gdk/gdktextureprivate.h"
+@@ -39,6 +41,7 @@ struct _GskCairoRenderer
+   GskRenderer parent_instance;
+ 
+   GdkCairoContext *cairo_context;
++  int single_frames;    /* frames to draw without threads */
+ 
+   ProfileTimers profile_timers;
+ };
+@@ -74,6 +77,190 @@ gsk_cairo_renderer_unrealize (GskRendere
+   g_clear_object (&self->cairo_context);
+ }
+ 
++/* The frame is cut into strips. Every thread has its own cairo context and
++ * surface on the same pixels and takes the next strip when it is done.
++ */
++typedef struct
++{
++  GskRenderNode *root;
++  GdkColorState *ccs;
++  cairo_surface_t *target;
++  const cairo_region_t *region;
++  cairo_matrix_t matrix;
++  cairo_rectangle_int_t extents;
++  int strip_height;
++  int next;             /* atomic */
++  int refused;          /* atomic */
++  GMutex lock;
++  GCond cond;
++  int running;
++} Strips;
++
++static GPrivate current_strips;
++
++gboolean
++gsk_cairo_renderer_in_strip (void)
++{
++  return g_private_get (&current_strips) != NULL;
++}
++
++gboolean
++gsk_cairo_renderer_thread_refuse (void)
++{
++  Strips *strips = g_private_get (&current_strips);
++
++  if (strips == NULL)
++    return FALSE;
++
++  g_atomic_int_set (&strips->refused, TRUE);
++  return TRUE;
++}
++
++static void
++draw_strips (Strips *strips)
++{
++  int stride = cairo_image_surface_get_stride (strips->target);
++
++  g_private_set (&current_strips, strips);
++
++  while (!g_atomic_int_get (&strips->refused))
++    {
++      cairo_rectangle_int_t r = strips->extents;
++      cairo_region_t *region;
++      int offset = g_atomic_int_add (&strips->next, 1) * strips->strip_height;
++
++      if (offset >= strips->extents.height)
++        break;
++
++      r.y += offset;
++      r.height = MIN (strips->strip_height, strips->extents.height - offset);
++      region = cairo_region_create_rectangle (&r);
++      cairo_region_intersect (region, strips->region);
++      if (!cairo_region_is_empty (region))
++        {
++          cairo_surface_t *surface;
++          cairo_t *cr;
++
++          surface = cairo_image_surface_create_for_data (cairo_image_surface_get_data (strips->target) + (gsize) r.y * stride,
++                                                         cairo_image_surface_get_format (strips->target),
++                                                         cairo_image_surface_get_width (strips->target),
++                                                         r.height,
++                                                         stride);
++          cairo_surface_set_device_offset (surface, 0, - r.y);
++          cr = cairo_create (surface);
++
++          gdk_cairo_region (cr, region);
++          cairo_clip (cr);
++          cairo_set_matrix (cr, &strips->matrix);
++          gsk_render_node_draw_with_color_state (strips->root, cr, strips->ccs);
++          cairo_destroy (cr);
++          cairo_surface_destroy (surface);
++        }
++      cairo_region_destroy (region);
++    }
++
++  g_private_set (&current_strips, NULL);
++}
++
++static void
++draw_strips_thread (gpointer data,
++                    gpointer unused)
++{
++  Strips *strips = data;
++
++  draw_strips (strips);
++
++  g_mutex_lock (&strips->lock);
++  if (--strips->running == 0)
++    g_cond_signal (&strips->cond);
++  g_mutex_unlock (&strips->lock);
++}
++
++static int
++get_n_threads (void)
++{
++  static int n_threads;
++
++  if (n_threads == 0)
++    {
++      const char *s = g_getenv ("GSK_CAIRO_THREADS");
++      int n = s ? atoi (s) : (int) g_get_num_processors ();
++
++      n_threads = gdk_has_feature (GDK_FEATURE_THREADS) ? CLAMP (n, 1, 8) : 1;
++    }
++
++  return n_threads;
++}
++
++/* Returns FALSE if the frame still has to be drawn */
++static gboolean
++gsk_cairo_renderer_render_strips (GskCairoRenderer *self,
++                                  cairo_t          *cr,
++                                  GdkColorState    *ccs,
++                                  GskRenderNode    *root)
++{
++  static GThreadPool *pool;
++  Strips strips = { .root = root, .ccs = ccs, };
++  int n_threads = get_n_threads ();
++
++  if (n_threads < 2)
++    return FALSE;
++
++  if (self->single_frames > 0)
++    {
++      self->single_frames--;
++      return FALSE;
++    }
++
++  strips.target = cairo_get_target (cr);
++  if (cairo_surface_get_type (strips.target) != CAIRO_SURFACE_TYPE_IMAGE)
++    return FALSE;
++
++  strips.region = gdk_draw_context_get_render_region (GDK_DRAW_CONTEXT (self->cairo_context));
++  cairo_region_get_extents (strips.region, &strips.extents);
++
++  /* Small changes are drawn before a thread wakes up */
++  if (strips.extents.width * strips.extents.height < 64 * 1024 || strips.extents.height < 32)
++    return FALSE;
++
++  if (pool == NULL)
++    pool = g_thread_pool_new (draw_strips_thread, NULL, n_threads - 1, FALSE, NULL);
++
++  cairo_get_matrix (cr, &strips.matrix);
++  strips.strip_height = MAX (16, (strips.extents.height + 2 * n_threads - 1) / (2 * n_threads));
++  strips.running = n_threads - 1;
++  g_mutex_init (&strips.lock);
++  g_cond_init (&strips.cond);
++  cairo_surface_flush (strips.target);
++
++  for (int i = 1; i < n_threads; i++)
++    g_thread_pool_push (pool, &strips, NULL);
++
++  draw_strips (&strips);
++
++  g_mutex_lock (&strips.lock);
++  while (strips.running > 0)
++    g_cond_wait (&strips.cond, &strips.lock);
++  g_mutex_unlock (&strips.lock);
++
++  cairo_surface_mark_dirty (strips.target);
++  g_mutex_clear (&strips.lock);
++  g_cond_clear (&strips.cond);
++
++  if (strips.refused)
++    {
++      /* Start again, and do not try the next frames */
++      self->single_frames = 300;
++      cairo_save (cr);
++      cairo_set_operator (cr, CAIRO_OPERATOR_CLEAR);
++      cairo_paint (cr);
++      cairo_restore (cr);
++      return FALSE;
++    }
++
++  return TRUE;
++}
++
+ static GdkTexture *
+ gsk_cairo_renderer_render_texture (GskRenderer           *renderer,
+                                    GskRenderNode         *root,
+@@ -172,7 +359,11 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+       cairo_restore (cr);
+     }
+ 
+-  gsk_render_node_draw_with_color_state (root, cr, gdk_draw_context_get_color_state (GDK_DRAW_CONTEXT (self->cairo_context)));
++  if (!gsk_cairo_renderer_render_strips (self,
++                                         cr,
++                                         gdk_draw_context_get_color_state (GDK_DRAW_CONTEXT (self->cairo_context)),
++                                         root))
++    gsk_render_node_draw_with_color_state (root, cr, gdk_draw_context_get_color_state (GDK_DRAW_CONTEXT (self->cairo_context)));
+ 
+   cairo_destroy (cr);
+ 
+--- a/gsk/gskcairorendererprivate.h
++++ b/gsk/gskcairorendererprivate.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++/* Whether only a part of the frame is being drawn */
++gboolean                gsk_cairo_renderer_in_strip             (void);
++
++/* To be called when something can not be drawn outside of the main thread.
++ * Returns TRUE if several threads are drawing: the caller then draws nothing,
++ * and the frame is drawn again by the main thread alone.
++ */
++gboolean                gsk_cairo_renderer_thread_refuse        (void);
++
++G_END_DECLS
+--- a/gsk/gskrendernode.c
++++ b/gsk/gskrendernode.c
+@@ -364,11 +364,35 @@ gsk_render_node_get_bounds (GskRenderNod
+   graphene_rect_init_from_rect (bounds, &node->bounds);
+ }
+ 
++/* Whether nothing of the node can be seen. Only answers for image surfaces:
++ * others may be unbounded and have no clip extents.
++ */
++static gboolean
++gsk_render_node_is_clipped_away (GskRenderNode *node,
++                                 cairo_t       *cr)
++{
++  double x1, y1, x2, y2;
++
++  if (cairo_surface_get_type (cairo_get_target (cr)) != CAIRO_SURFACE_TYPE_IMAGE)
++    return FALSE;
++
++  cairo_clip_extents (cr, &x1, &y1, &x2, &y2);
++
++  return x1 >= x2 || y1 >= y2 ||
++         node->bounds.origin.x > x2 + 1 ||
++         node->bounds.origin.y > y2 + 1 ||
++         node->bounds.origin.x + node->bounds.size.width < x1 - 1 ||
++         node->bounds.origin.y + node->bounds.size.height < y1 - 1;
++}
++
+ void
+ gsk_render_node_draw_ccs (GskRenderNode *node,
+                           cairo_t       *cr,
+                           GdkColorState *ccs)
+ {
++  if (gsk_render_node_is_clipped_away (node, cr))
++    return;
++
+   /* Check that the calling function did pass a correct color state */
+   g_assert (ccs == gdk_color_state_get_rendering_color_state (ccs));
+ 
+--- a/gsk/gskrendernodeimpl.c
++++ b/gsk/gskrendernodeimpl.c
+@@ -22,6 +22,7 @@
+ 
+ #include "gskcairoblurprivate.h"
+ #include "gskcairorenderer.h"
++#include "gskcairorendererprivate.h"
+ #include "gskdebugprivate.h"
+ #include "gskdiffprivate.h"
+ #include "gskpathprivate.h"
+@@ -120,6 +121,128 @@ gsk_cairo_rectangle_pixel_aligned (cairo
+   cairo_restore (cr);
+ }
+ 
++/* Drawing with several threads, see gskcairorenderer.c */
++static GMutex gsk_cairo_pango_lock;
++static GRecMutex gsk_cairo_surface_lock;
++
++/* Cairo does not allow several threads to draw from one surface, but it does
++ * not mind several surfaces with the same pixels.
++ */
++static cairo_surface_t *
++gsk_cairo_surface_for_thread (cairo_surface_t *surface)
++{
++  static const cairo_user_data_key_t key;
++  cairo_surface_t *result;
++
++  result = cairo_image_surface_create_for_data (cairo_image_surface_get_data (surface),
++                                                cairo_image_surface_get_format (surface),
++                                                cairo_image_surface_get_width (surface),
++                                                cairo_image_surface_get_height (surface),
++                                                cairo_image_surface_get_stride (surface));
++  cairo_surface_set_user_data (result, &key,
++                               cairo_surface_reference (surface),
++                               (cairo_destroy_func_t) cairo_surface_destroy);
++
++  return result;
++}
++
++/* Converted pixels of the textures drawn last. Without them, every texture
++ * would be converted again in every frame and by every thread.
++ */
++#define PIXEL_CACHE_BYTES (24 * 1024 * 1024)
++
++typedef struct
++{
++  GList link;
++  cairo_surface_t *surface;
++  GdkColorState *ccs;
++  gsize size;
++} CachedPixels;
++
++static GMutex pixel_cache_lock;
++static GQueue pixel_cache = G_QUEUE_INIT;
++static gsize pixel_cache_size;
++
++static void
++cached_pixels_drop (CachedPixels *self)
++{
++  if (self->surface == NULL)
++    return;
++
++  g_queue_unlink (&pixel_cache, &self->link);
++  pixel_cache_size -= self->size;
++  g_clear_pointer (&self->surface, cairo_surface_destroy);
++  g_clear_pointer (&self->ccs, gdk_color_state_unref);
++}
++
++static void
++cached_pixels_free (gpointer data)
++{
++  g_mutex_lock (&pixel_cache_lock);
++  cached_pixels_drop (data);
++  g_mutex_unlock (&pixel_cache_lock);
++  g_free (data);
++}
++
++/* Returns a surface for the calling thread only, or NULL if the texture
++ * cannot be read here.
++ */
++static cairo_surface_t *
++gsk_texture_get_cairo_surface (GdkTexture    *texture,
++                               GdkColorState *ccs)
++{
++  static GQuark quark;
++  CachedPixels *self;
++  cairo_surface_t *result;
++
++  if (!GDK_IS_MEMORY_TEXTURE (texture))
++    {
++      /* These may need the main thread, which waits for us */
++      if (gsk_cairo_renderer_thread_refuse ())
++        return NULL;
++      return gdk_texture_download_surface (texture, ccs);
++    }
++
++  g_mutex_lock (&pixel_cache_lock);
++
++  if (quark == 0)
++    quark = g_quark_from_static_string ("gsk-cairo-pixels");
++
++  self = g_object_get_qdata (G_OBJECT (texture), quark);
++  if (self == NULL)
++    {
++      self = g_new0 (CachedPixels, 1);
++      self->link.data = self;
++      g_object_set_qdata_full (G_OBJECT (texture), quark, self, cached_pixels_free);
++    }
++
++  if (self->surface != NULL && !gdk_color_state_equal (self->ccs, ccs))
++    cached_pixels_drop (self);
++
++  if (self->surface == NULL)
++    {
++      self->surface = gdk_texture_download_surface (texture, ccs);
++      self->ccs = gdk_color_state_ref (ccs);
++      self->size = (gsize) cairo_image_surface_get_stride (self->surface) *
++                   cairo_image_surface_get_height (self->surface);
++      pixel_cache_size += self->size;
++      g_queue_push_head_link (&pixel_cache, &self->link);
++      while (pixel_cache_size > PIXEL_CACHE_BYTES && pixel_cache.tail != &self->link)
++        cached_pixels_drop (pixel_cache.tail->data);
++    }
++  else if (pixel_cache.head != &self->link)
++    {
++      g_queue_unlink (&pixel_cache, &self->link);
++      g_queue_push_head_link (&pixel_cache, &self->link);
++    }
++
++  result = gsk_cairo_surface_for_thread (self->surface);
++
++  g_mutex_unlock (&pixel_cache_lock);
++
++  return result;
++}
++
+ static void
+ _graphene_rect_init_from_clip_extents (graphene_rect_t *rect,
+                                        cairo_t         *cr)
+@@ -2340,6 +2463,42 @@ gsk_border_node_draw (GskRenderNode *nod
+ {
+   GskBorderNode *self = (GskBorderNode *) node;
+   GskRoundedRect inside;
++  gboolean one_color = TRUE;
++  int first = -1;
++
++  /* Sides without width have a color, too, but it is never seen */
++  for (int i = 0; i < 4; i++)
++    {
++      if (self->border_width[i] <= 0)
++        continue;
++      if (first < 0)
++        first = i;
++      else if (!gdk_color_equal (&self->border_color[first], &self->border_color[i]))
++        one_color = FALSE;
++    }
++
++  if (first < 0)
++    return;
++
++  if (one_color && gsk_rounded_rect_is_rectilinear (&self->outline))
++    {
++      const graphene_rect_t *b = &self->outline.bounds;
++      const float *w = self->border_width;
++
++      cairo_save (cr);
++      gdk_cairo_set_source_color (cr, ccs, &self->border_color[first]);
++      if (w[0] > 0)
++        cairo_rectangle (cr, b->origin.x, b->origin.y, b->size.width, w[0]);
++      if (w[2] > 0)
++        cairo_rectangle (cr, b->origin.x, b->origin.y + b->size.height - w[2], b->size.width, w[2]);
++      if (w[1] > 0)
++        cairo_rectangle (cr, b->origin.x + b->size.width - w[1], b->origin.y + w[0], w[1], b->size.height - w[0] - w[2]);
++      if (w[3] > 0)
++        cairo_rectangle (cr, b->origin.x, b->origin.y + w[0], w[3], b->size.height - w[0] - w[2]);
++      cairo_fill (cr);
++      cairo_restore (cr);
++      return;
++    }
+ 
+   cairo_save (cr);
+ 
+@@ -2352,11 +2511,9 @@ gsk_border_node_draw (GskRenderNode *nod
+   gsk_rounded_rect_path (&self->outline, cr);
+   gsk_rounded_rect_path (&inside, cr);
+ 
+-  if (gdk_color_equal (&self->border_color[0], &self->border_color[1]) &&
+-      gdk_color_equal (&self->border_color[0], &self->border_color[2]) &&
+-      gdk_color_equal (&self->border_color[0], &self->border_color[3]))
++  if (one_color)
+     {
+-      gdk_cairo_set_source_color (cr, ccs, &self->border_color[0]);
++      gdk_cairo_set_source_color (cr, ccs, &self->border_color[first]);
+     }
+   else
+     {
+@@ -2797,7 +2954,9 @@ gsk_texture_node_draw (GskRenderNode *no
+       return;
+     }
+ 
+-  surface = gdk_texture_download_surface (self->texture, ccs);
++  surface = gsk_texture_get_cairo_surface (self->texture, ccs);
++  if (surface == NULL)
++    return;
+   pattern = cairo_pattern_create_for_surface (surface);
+   cairo_pattern_set_extend (pattern, CAIRO_EXTEND_PAD);
+ 
+@@ -2976,7 +3135,13 @@ gsk_texture_scale_node_draw (GskRenderNo
+   cairo_surface_set_device_offset (surface2, -clip_rect.origin.x, -clip_rect.origin.y);
+   cr2 = cairo_create (surface2);
+ 
+-  surface = gdk_texture_download_surface (self->texture, ccs);
++  surface = gsk_texture_get_cairo_surface (self->texture, ccs);
++  if (surface == NULL)
++    {
++      cairo_destroy (cr2);
++      cairo_surface_destroy (surface2);
++      return;
++    }
+   pattern = cairo_pattern_create_for_surface (surface);
+   cairo_pattern_set_extend (pattern, CAIRO_EXTEND_PAD);
+ 
+@@ -3257,6 +3422,7 @@ draw_shadow_corner (cairo_t
+   cairo_matrix_t matrix;
+   float sx, sy;
+   static GHashTable *corner_mask_cache = NULL;
++  static GMutex corner_mask_lock;
+   float max_other;
+   CornerMask key;
+   gboolean overlapped;
+@@ -3344,6 +3510,8 @@ draw_shadow_corner (cairo_t
+    * mask, so we cache rendered masks based on the blur radius and the
+    * corner radius.
+    */
++  g_mutex_lock (&corner_mask_lock);
++
+   if (corner_mask_cache == NULL)
+     corner_mask_cache = g_hash_table_new_full ((GHashFunc)corner_mask_hash,
+                                                (GEqualFunc)corner_mask_equal,
+@@ -3367,6 +3535,9 @@ draw_shadow_corner (cairo_t
+       cairo_destroy (mask_cr);
+       g_hash_table_insert (corner_mask_cache, g_memdup2 (&key, sizeof (key)), mask);
+     }
++  mask = gsk_cairo_surface_for_thread (mask);
++
++  g_mutex_unlock (&corner_mask_lock);
+ 
+   gdk_cairo_set_source_color (cr, ccs, color);
+   pattern = cairo_pattern_create_for_surface (mask);
+@@ -3376,6 +3547,7 @@ draw_shadow_corner (cairo_t
+   cairo_pattern_set_matrix (pattern, &matrix);
+   cairo_mask (cr, pattern);
+   cairo_pattern_destroy (pattern);
++  cairo_surface_destroy (mask);
+ }
+ 
+ static void
+@@ -3847,7 +4019,6 @@ gsk_outset_shadow_node_draw (GskRenderNo
+   GskOutsetShadowNode *self = (GskOutsetShadowNode *) node;
+   GskRoundedRect box, clip_box;
+   int clip_radius;
+-  graphene_rect_t clip_rect;
+   float top, right, bottom, left;
+   double blur_radius;
+ 
+@@ -3855,10 +4026,6 @@ gsk_outset_shadow_node_draw (GskRenderNo
+   if (gdk_color_is_clear (&self->color))
+     return;
+ 
+-  _graphene_rect_init_from_clip_extents (&clip_rect, cr);
+-  if (!gsk_rounded_rect_intersects_rect (&self->outline, &clip_rect))
+-    return;
+-
+   blur_radius = self->blur_radius / 2;
+ 
+   clip_radius = gsk_cairo_blur_compute_pixels (blur_radius);
+@@ -4232,6 +4399,12 @@ gsk_cairo_node_draw (GskRenderNode *node
+   if (self->surface == NULL)
+     return;
+ 
++  /* The surface belongs to all threads: cairo counts references to the
++   * pixels of image surfaces without atomics, and prepares recordings
++   * when they are drawn.
++   */
++  g_rec_mutex_lock (&gsk_cairo_surface_lock);
++
+   if (gdk_color_state_equal (ccs, GDK_COLOR_STATE_SRGB))
+     {
+       cairo_set_source_surface (cr, self->surface, 0, 0);
+@@ -4253,6 +4426,10 @@ gsk_cairo_node_draw (GskRenderNode *node
+       cairo_paint (cr);
+       cairo_restore (cr);
+     }
++
++  /* let go of the surface before others may use it */
++  cairo_set_source_rgba (cr, 0, 0, 0, 0);
++  g_rec_mutex_unlock (&gsk_cairo_surface_lock);
+ }
+ 
+ static void
+@@ -5836,15 +6013,71 @@ gsk_rounded_clip_node_draw (GskRenderNod
+                             GdkColorState *ccs)
+ {
+   GskRoundedClipNode *self = (GskRoundedClipNode *) node;
++  const graphene_rect_t *b = &self->clip.bounds;
++  const graphene_size_t *c = self->clip.corner;
++  cairo_matrix_t m;
++  graphene_rect_t visible;
++  double cuts[4], x;
++
++  cairo_get_matrix (cr, &m);
++  if (cairo_surface_get_type (cairo_get_target (cr)) != CAIRO_SURFACE_TYPE_IMAGE ||
++      m.xy != 0 || m.yx != 0 || m.yy <= 0)
++    {
++      cairo_save (cr);
++      gsk_rounded_rect_path (&self->clip, cr);
++      cairo_clip (cr);
++      gsk_render_node_draw_ccs (self->child, cr, ccs);
++      cairo_restore (cr);
++      return;
++    }
+ 
+-  cairo_save (cr);
++  _graphene_rect_init_from_clip_extents (&visible, cr);
++  if (gsk_rounded_rect_contains_rect (&self->clip, &visible))
++    {
++      gsk_render_node_draw_ccs (self->child, cr, ccs);
++      return;
++    }
+ 
+-  gsk_rounded_rect_path (&self->clip, cr);
+-  cairo_clip (cr);
++  /* A part above, one between and one below the corners. They meet on
++   * whole pixels, so there is no seam.
++   */
++  cuts[0] = b->origin.y;
++  cuts[1] = b->origin.y + MAX (c[GSK_CORNER_TOP_LEFT].height, c[GSK_CORNER_TOP_RIGHT].height);
++  cuts[2] = b->origin.y + b->size.height - MAX (c[GSK_CORNER_BOTTOM_LEFT].height, c[GSK_CORNER_BOTTOM_RIGHT].height);
++  cuts[3] = b->origin.y + b->size.height;
++  for (int i = 0; i < 4; i++)
++    {
++      x = 0;
++      cairo_user_to_device (cr, &x, &cuts[i]);
++      cuts[i] = i < 2 ? ceil (cuts[i]) : floor (cuts[i]);
++      if (i == 0)
++        cuts[i] -= 1;
++      else if (i == 3)
++        cuts[i] += 1;
++      cairo_device_to_user (cr, &x, &cuts[i]);
++    }
++  if (cuts[2] < cuts[1])
++    cuts[2] = cuts[1] = cuts[3];
+ 
+-  gsk_render_node_draw_ccs (self->child, cr, ccs);
++  for (int i = 0; i < 3; i++)
++    {
++      if (cuts[i + 1] <= cuts[i])
++        continue;
+ 
+-  cairo_restore (cr);
++      cairo_save (cr);
++      cairo_rectangle (cr, visible.origin.x - 1, cuts[i], visible.size.width + 2, cuts[i + 1] - cuts[i]);
++      cairo_clip (cr);
++      if (!has_empty_clip (cr))
++        {
++          if (i == 1)
++            gdk_cairo_rect (cr, b);
++          else
++            gsk_rounded_rect_path (&self->clip, cr);
++          cairo_clip (cr);
++          gsk_render_node_draw_ccs (self->child, cr, ccs);
++        }
++      cairo_restore (cr);
++    }
+ }
+ 
+ static void
+@@ -7206,11 +7439,11 @@ gsk_text_node_finalize (GskRenderNode *n
+ }
+ 
+ static void
+-gsk_text_node_draw (GskRenderNode *node,
+-                    cairo_t       *cr,
+-                    GdkColorState *ccs)
++gsk_text_node_draw_glyphs (GskTextNode    *self,
++                           cairo_t        *cr,
++                           GdkColorState  *ccs,
++                           const GdkColor *color)
+ {
+-  GskTextNode *self = (GskTextNode *) node;
+   PangoGlyphString glyphs;
+ 
+   glyphs.num_glyphs = self->num_glyphs;
+@@ -7226,14 +7459,94 @@ gsk_text_node_draw (GskRenderNode *node,
+     }
+   else
+     {
+-      gdk_cairo_set_source_color (cr, ccs, &self->color);
++      if (color)
++        gdk_cairo_set_source_color (cr, ccs, color);
+       cairo_translate (cr, self->offset.x, self->offset.y);
++      /* Pango fonts are not made for several threads */
++      g_mutex_lock (&gsk_cairo_pango_lock);
+       pango_cairo_show_glyph_string (cr, self->font, &glyphs);
++      g_mutex_unlock (&gsk_cairo_pango_lock);
+     }
+ 
+   cairo_restore (cr);
+ }
+ 
++/* Cairo cuts off the soft edges of a text that is not completely inside of the
++ * clip. This must not be seen where two strips meet, so such a text is drawn
++ * as a whole and then copied through the clip.
++ */
++static gboolean
++gsk_text_node_draw_across_strips (GskRenderNode *node,
++                                  cairo_t       *cr,
++                                  GdkColorState *ccs)
++{
++  GskTextNode *self = (GskTextNode *) node;
++  double x1, y1, x2, y2, clip_x1, clip_y1, clip_x2, clip_y2;
++  cairo_surface_t *surface;
++  cairo_matrix_t matrix;
++  cairo_t *cr2;
++
++  cairo_get_matrix (cr, &matrix);
++  if (matrix.xy != 0 || matrix.yx != 0 || matrix.xx <= 0 || matrix.yy <= 0)
++    return FALSE;
++
++  cairo_clip_extents (cr, &clip_x1, &clip_y1, &clip_x2, &clip_y2);
++  if (clip_y1 <= node->bounds.origin.y - 1 &&
++      clip_y2 >= node->bounds.origin.y + node->bounds.size.height + 1)
++    return FALSE;
++
++  x1 = MAX (clip_x1, node->bounds.origin.x) - 2;
++  x2 = MIN (clip_x2, node->bounds.origin.x + node->bounds.size.width) + 2;
++  y1 = node->bounds.origin.y - 2;
++  y2 = node->bounds.origin.y + node->bounds.size.height + 2;
++  cairo_user_to_device (cr, &x1, &y1);
++  cairo_user_to_device (cr, &x2, &y2);
++  x1 = floor (x1);
++  y1 = floor (y1);
++  x2 = ceil (x2);
++  y2 = ceil (y2);
++  if (x1 >= x2 || y1 >= y2 || (x2 - x1) * (y2 - y1) > 512 * 1024)
++    return FALSE;
++
++  surface = cairo_image_surface_create (self->has_color_glyphs ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_A8,
++                                        x2 - x1, y2 - y1);
++  cairo_surface_set_device_offset (surface, - x1, - y1);
++  cr2 = cairo_create (surface);
++  cairo_set_matrix (cr2, &matrix);
++  /* A new cairo context draws in opaque black: that makes a mask */
++  gsk_text_node_draw_glyphs (self, cr2, ccs, self->has_color_glyphs ? &self->color : NULL);
++  cairo_destroy (cr2);
++
++  cairo_save (cr);
++  cairo_identity_matrix (cr);
++  if (self->has_color_glyphs)
++    {
++      cairo_set_source_surface (cr, surface, 0, 0);
++      cairo_paint (cr);
++    }
++  else
++    {
++      gdk_cairo_set_source_color (cr, ccs, &self->color);
++      cairo_mask_surface (cr, surface, 0, 0);
++    }
++  cairo_restore (cr);
++  cairo_surface_destroy (surface);
++
++  return TRUE;
++}
++
++static void
++gsk_text_node_draw (GskRenderNode *node,
++                    cairo_t       *cr,
++                    GdkColorState *ccs)
++{
++  if (gsk_cairo_renderer_in_strip () &&
++      gsk_text_node_draw_across_strips (node, cr, ccs))
++    return;
++
++  gsk_text_node_draw_glyphs ((GskTextNode *) node, cr, ccs, &((GskTextNode *) node)->color);
++}
++
+ static void
+ gsk_text_node_diff (GskRenderNode *node1,
+                     GskRenderNode *node2,

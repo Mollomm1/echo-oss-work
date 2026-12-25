@@ -1,0 +1,3 @@
+# no downloads and no start of the software centre in the background
+[org.gnome.software]
+download-updates=false

@@ -11,7 +11,7 @@ set -e
 R=$(cd "$(dirname "$0")/.." && pwd); D=$(realpath -m "${1:-$R/kernel-src/mainline}")
 URL=${URL:-https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git}; TAG=v7.3.11
 WIFI_URL=${WIFI_URL:-https://github.com/frank-w/BPI-Router-Linux}; WIFI=58250671e9d2a2c186463d980f486855460cdeb8
-TREE=9118ae03790102462d15e8f10f30475ede910ad0
+TREE=f75b6a23ead84b770a1b0c58d4690b774310216c
 [ -e "$D" ] && { echo "$D already exists"; exit 1; }
 git init -q "$D"; cd "$D"; git config gc.auto 0
 git fetch -q --depth 1 "$URL" tag $TAG

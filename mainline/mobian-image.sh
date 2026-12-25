@@ -63,7 +63,8 @@ done
 
 # Files of this phone
 cp -a --no-preserve=ownership "$here/mobian/files/." "$root/"
-# our own packages (build-phoc.sh)
+in_root glib-compile-schemas /usr/share/glib-2.0/schemas
+# our own packages (build-phoc.sh, build-gtk.sh)
 for deb in "$(dirname "$img")"/debs/*.deb; do
 	[ -e "$deb" ] || continue
 	cp "$deb" "$root/tmp/own.deb"; in_root dpkg -i /tmp/own.deb; rm "$root/tmp/own.deb"

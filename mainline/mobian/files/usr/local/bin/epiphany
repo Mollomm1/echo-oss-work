@@ -1,0 +1,7 @@
+#!/bin/sh
+# Web browser with the settings that suit the Mali-T720 (measured, see
+# MAINLINE.md): GTK only uses OpenGL if it finds OpenGL ES 3, and without
+# OpenGL WebKit draws every page again for each frame. The processor paints
+# the pages, the GPU puts them on the screen.
+export MESA_GLES_VERSION_OVERRIDE=3.0 GSK_RENDERER=ngl WEBKIT_SKIA_ENABLE_CPU_RENDERING=1
+exec /usr/bin/epiphany "$@"
