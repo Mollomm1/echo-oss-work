@@ -15,7 +15,7 @@ First started and tested on 2026-12-23, encryption and SELinux enforcement added
 | Video recording | works, 720p at 30 frames/s in MPEG-4 with sound |
 | Video playback | works, H.264 up to 1080p decoded by the hardware |
 | Accelerometer, light sensor | work |
-| Wi-Fi | works (2.4 GHz, 5 GHz networks are found) |
+| Wi-Fi | works (2.4 GHz, 5 GHz networks are found), reconnects while the screen is off |
 | Bluetooth with sound | works |
 | File transfer over USB (MTP), adb | work |
 | Screen lock (PIN) and key storage in the secure world | work |
@@ -24,7 +24,7 @@ First started and tested on 2026-12-23, encryption and SELinux enforcement added
 | GPS | the receiver answers; indoors it sees no satellites, never tried outdoors |
 | Proximity sensor | not tried with an object |
 | Charging while switched off | battery picture; holding POWER starts the phone |
-| Deep sleep | nothing but the USB cable keeps the phone awake; not tried without the cable |
+| Deep sleep | works, about 11 mA with Wi-Fi connected; see "Standby" |
 | USB OTG, microSD, Wi-Fi hotspot | not tested |
 | Modem (SIM, calls, mobile data) | not supported; there is no dialer and no SMS app |
 | Fingerprint reader | no driver |
@@ -103,6 +103,26 @@ Android uses `/vendor/etc/selinux/precompiled_sepolicy`; replacing `/sepolicy` o
 start without enforcement, add `androidboot.selinux=permissive` with `scripts/boot18_debug.py`, or run
 `adb shell setenforce 0` on a test build.
 
+## Standby
+
+Measured over 20 minutes without the cable, connected to a home network, with the charge counter of the power chip:
+**11 mA**, which is about six days with the 1800 mAh battery. The first version of 18.1 needed 94 mA (19 hours). A whole
+night has not been measured yet. Three things were wrong:
+
+- **Wi-Fi woke the phone about once a second.** Android tells the driver through `wpa_supplicant` when the screen goes
+  off, but the part that passes this on (`lineage-18.1/device/wifi`) was missing. Now the chip itself drops what a
+  sleeping phone does not need: mDNS, SSDP, NetBIOS and other calls to everybody. ARP, DHCP, the upkeep of IPv6 and
+  everything addressed to the phone still pass, so it answers while it sleeps, and messages arrive. An app that holds a
+  multicast lock keeps receiving multicast, as Android intends.
+- **The unused modem kept a clock running.** The start leaves its requests for the 26 MHz clock and for its supply on.
+  Only switching the modem off takes them back, and nobody ever switched it on.
+- **Wi-Fi came back only with the screen on**, because Android was not told that the chip can look for known networks by
+  itself (`config_wifi_background_scan_support`).
+
+The first two are in `patches/kernel-5-sleep.patch`. To see what wakes the phone, look for `[SPM] wake up by` in `dmesg`:
+`CONN2AP` is Wi-Fi or Bluetooth, `EINT` the clock or a button. `debug_flag = 0x9f` means that the deepest sleep was
+reached. With the USB cable connected the phone never sleeps; use adb over Wi-Fi.
+
 ## Test builds
 
     ECHO_TEST_BUILD=true scripts/build_lineage18.sh
@@ -162,5 +182,5 @@ next to them. Only a few things needed more:
   `init.mt6735.rc` stops that shell.
 - `vendor/thh/soter.raw` is the secure world's operating system. Without it, screen lock and key storage fail.
 - The kernel needs `patches/kernel-3-android-11.patch` (three binder devices, USB functions for MTP and adb, shared
-  storage, battery values) and `patches/kernel-4-file-encryption.patch`. With the first of the two it also started
-  LineageOS 14.1; with both that was not tried.
+  storage, battery values), `patches/kernel-4-file-encryption.patch` and `patches/kernel-5-sleep.patch`. With only the
+  first of them it also started LineageOS 14.1; with the others that was not tried.

@@ -31,7 +31,11 @@ early one; most of the patch is taken from later kernels:
 - long encrypted names no longer hide each other, and rules are only set by the owner of an empty folder
 - entries that something else wrote into an encrypted folder are skipped, so the folder can still be listed
 
-Not tried with Android 7 since then.
+`patches/kernel-5-sleep.patch` lowers the consumption in standby from 94 to 11 mA. The Wi-Fi driver understands the
+commands `SETSUSPENDMODE` and `RXFILTER-…` of Android and then keeps broadcasts away from the sleeping phone, and the
+clock and the supply of a modem that is never started are switched off. More in [LINEAGE18.md](LINEAGE18.md), "Standby".
+
+Neither was tried with Android 7.
 
 ## Install
 

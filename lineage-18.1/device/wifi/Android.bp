@@ -1,0 +1,12 @@
+// what wpa_supplicant needs to talk to the Wi-Fi driver (BOARD_WPA_SUPPLICANT_PRIVATE_LIB)
+cc_library_static {
+    name: "lib_driver_cmd_echo",
+    vendor: true,
+    srcs: ["driver_cmd.c"],
+    shared_libs: ["liblog"],
+    // like wpa_supplicant itself, which otherwise aborts at the first call
+    sanitize: {
+        cfi: true,
+    },
+    cflags: ["-Wall", "-Werror", "-Wno-unused-parameter"],
+}

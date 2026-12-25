@@ -1,0 +1,414 @@
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c
+index c4ca70facfacb5948f0a0a546ccd929e42b56f0c..cd7e71a1f679a2f0794e26d6b260b24fcd2436d6 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_init.c
+@@ -1128,6 +1128,19 @@ static void wlanSetMulticastList(struct net_device *prDev)
+ 	schedule_delayed_work(&workq, 0);
+ }
+ 
++/* Asleep, the firmware still wakes the phone for every frame it lets through, so only what the phone needs to keep
++ * its addresses passes: router advertisements, neighbour solicitations and MLD queries of IPv6. The rest (mDNS, SSDP
++ * and so on) passes only while an app holds a multicast lock (fgIsMulticastWanted, from the RXFILTER commands). */
++BOOLEAN fgIsMulticastWanted = TRUE;
++
++static BOOLEAN wlanMulticastPassesInSuspend(const UINT_8 *pucAddr)
++{
++	static const UINT_8 aucAllNodes[ETH_ALEN] = { 0x33, 0x33, 0x00, 0x00, 0x00, 0x01 };
++
++	return fgIsMulticastWanted || !memcmp(pucAddr, aucAllNodes, ETH_ALEN) ||
++	       (pucAddr[0] == 0x33 && pucAddr[1] == 0x33 && pucAddr[2] == 0xff);
++}
++
+ /* FIXME: Since we cannot sleep in the wlanSetMulticastList, we arrange
+  * another workqueue for sleeping. We don't want to block
+  * tx_thread, so we can't let tx_thread to do this */
+@@ -1168,7 +1181,7 @@ static void wlanSetMulticastListWorkQueue(struct work_struct *work)
+ 
+ 	if (prDev->flags & IFF_MULTICAST) {
+ 		if ((prDev->flags & IFF_ALLMULTI) ||
+-		    (netdev_mc_count(prDev) > MAX_NUM_GROUP_ADDR)) {
++		    (netdev_mc_count(prDev) > MAX_NUM_GROUP_ADDR && !fgIsUnderSuspend)) {
+ 
+ 			u4PacketFilter |= PARAM_PACKET_FILTER_ALL_MULTICAST;
+ 		} else {
+@@ -1203,13 +1216,20 @@ static void wlanSetMulticastListWorkQueue(struct work_struct *work)
+ 		}
+ 
+ 		prMCAddrList = kalMemAlloc(MAX_NUM_GROUP_ADDR * ETH_ALEN, VIR_MEM_TYPE);
++		if (!prMCAddrList) {
++			fgIsWorkMcStart = FALSE;
++			kalHaltUnlock();
++			return;
++		}
+ 
++		netif_addr_lock_bh(prDev);
+ 		netdev_for_each_mc_addr(ha, prDev) {
+-			if (i < MAX_NUM_GROUP_ADDR) {
++			if (i < MAX_NUM_GROUP_ADDR && (!fgIsUnderSuspend || wlanMulticastPassesInSuspend(ha->addr))) {
+ 				memcpy((prMCAddrList + i * ETH_ALEN), ha->addr, ETH_ALEN);
+ 				i++;
+ 			}
+ 		}
++		netif_addr_unlock_bh(prDev);
+ 
+ 		kalHaltUnlock();
+ 
+@@ -1923,6 +1943,34 @@ static void wlanNotifyFwSuspend(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgSuspend)
+ 		DBGLOG(INIT, INFO, "wlanNotifyFwSuspend fail\n");
+ }
+ 
++/* Broadcast and multicast frames the firmware drops by itself while the phone sleeps. ARP and DHCP still pass. */
++static void wlanSetSuspendDrop(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgSuspend)
++{
++	PACKET_DROP_T rCmd;
++	P_PACKET_DROP_SETTING_V1_T prDrop = (P_PACKET_DROP_SETTING_V1_T) rCmd.buffer;
++	UINT_32 u4SetInfoLen = 0;
++
++	kalMemZero(&rCmd, sizeof(rCmd));
++	rCmd.magicCode = 0x72;
++	rCmd.cmdBufferLen = MAX_PACKET_DROP_LENGTH;
++	if (fgSuspend) {
++		prDrop->Drop_IPv4.UDPbits.BROWSER = 1;
++		prDrop->Drop_IPv4.UDPbits.CAPWAP = 1;
++		prDrop->Drop_IPv4.UDPbits.NBNS = 1;
++		if (!fgIsMulticastWanted) {
++			prDrop->Drop_IPv4.UDPbits.MDNS = 1;
++			prDrop->Drop_IPv4.UDPbits.LLMNR = 1;
++			prDrop->Drop_IPv4.UDPbits.SSDP = 1;
++		}
++		prDrop->Drop_SNAP.bits.CDP = 1;
++		prDrop->Drop_SNAP.bits.STP = 1;
++		prDrop->Drop_SNAP.bits.XID = 1;
++	}
++	if (kalIoctl(prGlueInfo, wlanoidSetRxPacketFilterPriv, &rCmd, sizeof(rCmd),
++		     FALSE, FALSE, TRUE, FALSE, &u4SetInfoLen) != WLAN_STATUS_SUCCESS)
++		DBGLOG(INIT, WARN, "set packet drop failed\n");
++}
++
+ void wlanHandleSystemSuspend(void)
+ {
+ 	WLAN_STATUS rStatus = WLAN_STATUS_FAILURE;
+@@ -1930,10 +1978,6 @@ void wlanHandleSystemSuspend(void)
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	UINT_8 ip[4] = { 0 };
+ 	UINT_32 u4NumIPv4 = 0;
+-#ifdef CONFIG_IPV6
+-	UINT_8 ip6[16] = { 0 };	/* FIX ME: avoid to allocate large memory in stack */
+-	UINT_32 u4NumIPv6 = 0;
+-#endif
+ 	UINT_32 i;
+ 	P_PARAM_NETWORK_ADDRESS_IP prParamIpAddr;
+ #if CFG_SUPPORT_DROP_MC_PACKET
+@@ -1965,6 +2009,11 @@ void wlanHandleSystemSuspend(void)
+ 		DBGLOG(INIT, ERROR, "set packet filter failed.\n");
+ 	}
+ #endif
++	if (prDev) {
++		wlanSetSuspendDrop(prGlueInfo, TRUE);
++		wlanSetMulticastList(prDev);
++	}
++
+ 	if (!prDev || !(prDev->ip_ptr) ||
+ 	    !((struct in_device *)(prDev->ip_ptr))->ifa_list ||
+ 	    !(&(((struct in_device *)(prDev->ip_ptr))->ifa_list->ifa_local))) {
+@@ -1976,26 +2025,6 @@ void wlanHandleSystemSuspend(void)
+ 	/* todo: traverse between list to find whole sets of IPv4 addresses */
+ 	if (!((ip[0] == 0) && (ip[1] == 0) && (ip[2] == 0) && (ip[3] == 0)))
+ 		u4NumIPv4++;
+-#ifdef CONFIG_IPV6
+-	if (!prDev || !(prDev->ip6_ptr) ||
+-	    !((struct in_device *)(prDev->ip6_ptr))->ifa_list ||
+-	    !(&(((struct in_device *)(prDev->ip6_ptr))->ifa_list->ifa_local))) {
+-		DBGLOG(INIT, INFO, "ipv6 is not available.\n");
+-		goto notify_suspend;
+-	}
+-	kalMemCopy(ip6, &(((struct in_device *)(prDev->ip6_ptr))->ifa_list->ifa_local), sizeof(ip6));
+-	DBGLOG(INIT, INFO, "ipv6 is %d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d\n",
+-			    ip6[0], ip6[1], ip6[2], ip6[3],
+-			    ip6[4], ip6[5], ip6[6], ip6[7],
+-			    ip6[8], ip6[9], ip6[10], ip6[11], ip6[12], ip6[13], ip6[14], ip6[15]
+-	       );
+-
+-	/* todo: traverse between list to find whole sets of IPv6 addresses */
+-	if (!((ip6[0] == 0) && (ip6[1] == 0) && (ip6[2] == 0) && (ip6[3] == 0) && (ip6[4] == 0) && (ip6[5] == 0))) {
+-		/* Do nothing */
+-		/* u4NumIPv6++; */
+-	}
+-#endif
+ 
+ 	/* <7> set up the ARP filter */
+ 	{
+@@ -2007,9 +2036,6 @@ void wlanHandleSystemSuspend(void)
+ 		kalMemZero(g_aucBufIpAddr, sizeof(g_aucBufIpAddr));
+ 
+ 		prParamNetAddrList->u4AddressCount = u4NumIPv4;
+-#ifdef CONFIG_IPV6
+-		prParamNetAddrList->u4AddressCount += u4NumIPv6;
+-#endif
+ 		prParamNetAddrList->u2AddressType = PARAM_PROTOCOL_ID_TCP_IP;
+ 		for (i = 0; i < u4NumIPv4; i++) {
+ 			prParamNetAddr->u2AddressLength = sizeof(PARAM_NETWORK_ADDRESS_IP);	/* 4;; */
+@@ -2020,15 +2046,6 @@ void wlanHandleSystemSuspend(void)
+ 			    (P_PARAM_NETWORK_ADDRESS) ((ULONG) prParamNetAddr + sizeof(PARAM_NETWORK_ADDRESS));
+ 			u4Len += OFFSET_OF(PARAM_NETWORK_ADDRESS, aucAddress) + sizeof(PARAM_NETWORK_ADDRESS);
+ 		}
+-#ifdef CONFIG_IPV6
+-		for (i = 0; i < u4NumIPv6; i++) {
+-			prParamNetAddr->u2AddressLength = 6;
+-			prParamNetAddr->u2AddressType = PARAM_PROTOCOL_ID_TCP_IP;
+-			kalMemCopy(prParamNetAddr->aucAddress, ip6, sizeof(ip6));
+-			prParamNetAddr = (P_PARAM_NETWORK_ADDRESS) ((ULONG) prParamNetAddr + sizeof(ip6));
+-			u4Len += OFFSET_OF(PARAM_NETWORK_ADDRESS, aucAddress) + sizeof(ip6);
+-		}
+-#endif
+ 		ASSERT(u4Len <= sizeof(g_aucBufIpAddr));
+ 
+ 		rStatus = kalIoctl(prGlueInfo,
+@@ -2047,9 +2064,6 @@ void wlanHandleSystemResume(void)
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_FAILURE;
+ 	UINT_8 ip[4] = { 0 };
+-#ifdef CONFIG_IPV6
+-	UINT_8 ip6[16] = { 0 };	/* FIX ME: avoid to allocate large memory in stack */
+-#endif
+ 	EVENT_AIS_BSS_INFO_T rParam;
+ 	UINT_32 u4BufLen = 0;
+ #if CFG_SUPPORT_DROP_MC_PACKET
+@@ -2088,6 +2102,9 @@ void wlanHandleSystemResume(void)
+ 		DBGLOG(INIT, ERROR, "set packet filter failed.\n");
+ 	}
+ #endif
++	wlanSetSuspendDrop(prGlueInfo, FALSE);
++	wlanSetMulticastList(prDev);
++
+ 	/*
+ 	   We will receive the event in rx, we will check if the status is the same in driver
+ 	   and FW, if not the same, trigger disconnetion procedure.
+@@ -2115,25 +2132,6 @@ void wlanHandleSystemResume(void)
+ 	/* <4> copy the IPv4 address */
+ 	kalMemCopy(ip, &(((struct in_device *)(prDev->ip_ptr))->ifa_list->ifa_local), sizeof(ip));
+ 
+-#ifdef CONFIG_IPV6
+-	/* <5> get the IPv6 address */
+-	if (!prDev || !(prDev->ip6_ptr) ||
+-	    !((struct in_device *)(prDev->ip6_ptr))->ifa_list ||
+-	    !(&(((struct in_device *)(prDev->ip6_ptr))->ifa_list->ifa_local))) {
+-		DBGLOG(INIT, INFO, "ipv6 is not avalible.\n");
+-
+-		rStatus = WLAN_STATUS_FAILURE;
+-
+-		goto notify_resume;
+-	}
+-	/* <6> copy the IPv6 address */
+-	kalMemCopy(ip6, &(((struct in_device *)(prDev->ip6_ptr))->ifa_list->ifa_local), sizeof(ip6));
+-	DBGLOG(INIT, INFO, "ipv6 is %d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d.%d\n",
+-			    ip6[0], ip6[1], ip6[2], ip6[3],
+-			    ip6[4], ip6[5], ip6[6], ip6[7],
+-			    ip6[8], ip6[9], ip6[10], ip6[11], ip6[12], ip6[13], ip6[14], ip6[15]
+-	       );
+-#endif
+ 	/* <7> clear the ARP filter */
+ 	{
+ 		UINT_32 u4SetInfoLen = 0;
+@@ -2315,6 +2313,9 @@ static INT_32 wlanProbe(PVOID pvData)
+ 		/* 4 <2.5> Set the ioaddr to HIF Info */
+ 		prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(prWdev->wiphy);
+ 		gPrDev = prGlueInfo->prDevHandler;
++		/* the firmware starts new and knows nothing of an earlier suspend mode */
++		fgIsUnderSuspend = false;
++		fgIsMulticastWanted = TRUE;
+ 
+ 		/* 4 <4> Setup IRQ */
+ 		prWlandevInfo = &arWlanDevInfo[i4DevIdx];
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_wext_priv.c
+index bab7de9c8f7bb9cc21231267a522e42159d5cf29..a90052813423cd500ee0e14361ee969ac765c198 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_wext_priv.c
+@@ -24,6 +24,7 @@
+ 
+ #include "gl_os.h"
+ #include "gl_wext_priv.h"
++#include "gl_cfg80211.h"
+ #if CFG_SUPPORT_WAPI
+ #include "gl_sec.h"
+ #endif
+@@ -2801,6 +2802,11 @@ int priv_support_driver_cmd(IN struct net_device *prNetDev, IN OUT struct ifreq
+ 	int i4BytesWritten = 0;
+ 	int i4TotalLen = 0;
+ 
++	if (!capable(CAP_NET_ADMIN)) {
++		ret = -EPERM;
++		goto exit;
++	}
++
+ 	if (!prReq->ifr_data) {
+ 		ret = -EINVAL;
+ 		goto exit;
+@@ -2838,6 +2844,7 @@ int priv_support_driver_cmd(IN struct net_device *prNetDev, IN OUT struct ifreq
+ 		goto exit;
+ 	}
+ 
++	priv_cmd->buf[PRIV_CMD_SIZE - 1] = '\0';
+ 	pcCommand = priv_cmd->buf;
+ 
+ 	DBGLOG(REQ, INFO, "%s: driver cmd \"%s\" on %s\n", __func__, pcCommand, prReq->ifr_name);
+@@ -2866,6 +2873,42 @@ exit:
+ #define CMD_CH_ENV_GET			"CH_ENV_GET"
+ #endif
+ 
++static INT_32 priv_driver_set_suspend_mode(P_GLUE_INFO_T prGlueInfo, PCHAR pcCommand)
++{
++	UINT_32 u4Suspend;
++
++	if (kstrtou32(skip_spaces(pcCommand + strlen(CMD_SETSUSPENDMODE)), 0, &u4Suspend))
++		return -1;
++
++	if (u4Suspend) {
++		/* again at every call: the address or the network can be new */
++		wlanHandleSystemSuspend();
++		if (prGlueInfo->prAdapter->fgIsP2PRegistered)
++			p2pHandleSystemSuspend();
++	} else if (fgIsUnderSuspend) {
++		wlanHandleSystemResume();
++		if (prGlueInfo->prAdapter->fgIsP2PRegistered)
++			p2pHandleSystemResume();
++	}
++	return 0;
++}
++
++/* "RXFILTER-ADD 2" lets IPv4 multicast pass, "RXFILTER-REMOVE 2" does not; 3 is IPv6, which has its own rule */
++static INT_32 priv_driver_set_rx_filter(P_GLUE_INFO_T prGlueInfo, PCHAR pcNumber, BOOLEAN fgPass)
++{
++	UINT_32 u4Filter;
++
++	if (kstrtou32(skip_spaces(pcNumber), 0, &u4Filter))
++		return -1;
++
++	if (u4Filter == 2 && fgIsMulticastWanted != fgPass) {
++		fgIsMulticastWanted = fgPass;
++		if (fgIsUnderSuspend)
++			wlanHandleSystemSuspend();
++	}
++	return 0;
++}
++
+ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN INT_32 i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -2928,6 +2971,17 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
+ 				 (PVOID) pcCommand, i4TotalLen, FALSE, FALSE, TRUE, FALSE, &i4BytesWritten);
+ 		}
+ #endif
++		/* from wpa_supplicant: "SETSUSPENDMODE 1" when the screen goes off, 0 when it goes on */
++		else if (strnicmp(pcCommand, CMD_SETSUSPENDMODE, strlen(CMD_SETSUSPENDMODE)) == 0)
++			i4BytesWritten = priv_driver_set_suspend_mode(prGlueInfo, pcCommand);
++		else if (strnicmp(pcCommand, CMD_RXFILTER_ADD, strlen(CMD_RXFILTER_ADD)) == 0)
++			i4BytesWritten = priv_driver_set_rx_filter(prGlueInfo, pcCommand + strlen(CMD_RXFILTER_ADD), TRUE);
++		else if (strnicmp(pcCommand, CMD_RXFILTER_REMOVE, strlen(CMD_RXFILTER_REMOVE)) == 0)
++			i4BytesWritten = priv_driver_set_rx_filter(prGlueInfo, pcCommand + strlen(CMD_RXFILTER_REMOVE),
++								   FALSE);
++		else if (strnicmp(pcCommand, CMD_RXFILTER_START, strlen(CMD_RXFILTER_START)) == 0 ||
++			 strnicmp(pcCommand, CMD_RXFILTER_STOP, strlen(CMD_RXFILTER_STOP)) == 0)
++			i4BytesWritten = 0;	/* a change counts at once */
+ #if CFG_SUPPORT_GET_CH_ENV
+ 		else if (strnicmp(pcCommand, CMD_CH_ENV_GET, strlen(CMD_CH_ENV_GET)) == 0)
+ 			scanEnvResult(prGlueInfo, pcCommand, i4TotalLen, &i4BytesWritten);
+@@ -3029,8 +3083,10 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
+ 	}
+ 
+ 	/* i4CmdFound */
+-	if (i4CmdFound == 0)
++	if (i4CmdFound == 0) {
+ 		DBGLOG(REQ, TRACE, "Unknown driver command %s - ignored\n", pcCommand);
++		return -1;
++	}
+ 
+ 	if (i4BytesWritten >= 0) {
+ 		if ((i4BytesWritten == 0) && (i4TotalLen > 0)) {
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h
+index 826c813ae03d2f489a2219c590d06956a35293af..60bb9f4bb3e27f16fecc8176d494d27a875805af 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/include/gl_cfg80211.h
+@@ -32,6 +32,7 @@
+ #include "gl_os.h"
+ extern void wlanHandleSystemResume(void);
+ extern void wlanHandleSystemSuspend(void);
++extern BOOLEAN fgIsMulticastWanted;
+ extern void p2pHandleSystemResume(void);
+ extern void p2pHandleSystemSuspend(void);
+ 
+diff --git a/drivers/misc/mediatek/eccci/modem_cldma.c b/drivers/misc/mediatek/eccci/modem_cldma.c
+index 151b6048c0edbfef6a1cdb36b298e410a6a98c0f..c4cb99bd4a80bc22ef259490c715438ca2d00caf 100644
+--- a/drivers/misc/mediatek/eccci/modem_cldma.c
++++ b/drivers/misc/mediatek/eccci/modem_cldma.c
+@@ -3720,6 +3720,7 @@ static int ccci_modem_probe(struct platform_device *plat_dev)
+ #endif
+ 	/* register modem */
+ 	ccci_md_register(md);
++	md_cd_release_unused(md);
+ #ifdef ENABLE_CLDMA_AP_SIDE
+ /* register SYS CORE suspend resume call back */
+ 	register_syscore_ops(&md_cldma_sysops);
+diff --git a/drivers/misc/mediatek/eccci/mt6735/cldma_platform.c b/drivers/misc/mediatek/eccci/mt6735/cldma_platform.c
+index 8b82b1fafd39144463910c51101a3483b0e807a0..e604628d81222163bcc4ac5954ce77a57ba3e494 100644
+--- a/drivers/misc/mediatek/eccci/mt6735/cldma_platform.c
++++ b/drivers/misc/mediatek/eccci/mt6735/cldma_platform.c
+@@ -452,6 +452,46 @@ int md_cd_power_off(struct ccci_modem *md, unsigned int stop_type)
+ 	return ret;
+ }
+ 
++/*
++ * After a reset, the modem's requests for the 26 MHz clock and for its supply (VLTE) are on, and only
++ * md_cd_power_off() takes them back. When nothing ever starts the modem, that never happens: the clock then runs all
++ * through suspend (bit 3 of r13 in "[SPM] wake up by", debug_flag 0x9c instead of 0x9f) and more than doubles what the
++ * sleeping phone uses. So take them back at the start, too; md_cd_power_on() sets them again.
++ */
++void md_cd_release_unused(struct ccci_modem *md)
++{
++	unsigned int reg_value;
++	struct pinctrl_state *state;
++
++#if defined(CONFIG_MTK_CLKMGR)
++	if (md->index != MD_SYS1 || subsys_is_on(SYS_MD1)) {
++		CCCI_NORMAL_LOG(md->index, CORE, "modem is on, its clock and supply stay on\n");
++		return;
++	}
++#endif
++#ifdef FEATURE_RF_CLK_BUF
++	if (mdcldma_pinctrl) {
++		mutex_lock(&clk_buf_ctrl_lock);
++		state = pinctrl_lookup_state(mdcldma_pinctrl, "RFIC0_04_mode");
++		if (!IS_ERR(state))
++			pinctrl_select_state(mdcldma_pinctrl, state);
++		mutex_unlock(&clk_buf_ctrl_lock);
++	}
++#endif
++	reg_value = ccci_read32(infra_ao_base, 0x338);
++	ccci_write32(infra_ao_base, 0x338, reg_value & ~(0x3 << 2));	/* md1_srcclkena */
++#ifdef FEATURE_VLTE_SUPPORT
++	pmic_config_interface(0x04D6, 0x0, 0x1, 0);	/* VLTE off */
++	if (mdcldma_pinctrl) {
++		state = pinctrl_lookup_state(mdcldma_pinctrl, "vsram_output_low");
++		if (!IS_ERR(state))
++			pinctrl_select_state(mdcldma_pinctrl, state);
++	}
++#endif
++	CCCI_NORMAL_LOG(md->index, CORE, "modem is off, released its clock and supply: 0x%x -> 0x%x\n", reg_value,
++			ccci_read32(infra_ao_base, 0x338));
++}
++
+ void cldma_dump_register(struct ccci_modem *md)
+ {
+ 	struct md_cd_ctrl *md_ctrl = (struct md_cd_ctrl *)md->private_data;
+diff --git a/drivers/misc/mediatek/eccci/mt6735/cldma_platform.h b/drivers/misc/mediatek/eccci/mt6735/cldma_platform.h
+index 8ed8993262b57b906e35d48cf7ab6f98c4874f89..55e3415dbe08d883b4498e7f04a709210bc04fe6 100644
+--- a/drivers/misc/mediatek/eccci/mt6735/cldma_platform.h
++++ b/drivers/misc/mediatek/eccci/mt6735/cldma_platform.h
+@@ -85,6 +85,7 @@ int ccci_modem_pm_resume(struct device *device);
+ int ccci_modem_pm_restore_noirq(struct device *device);
+ int md_cd_power_on(struct ccci_modem *md);
+ int md_cd_power_off(struct ccci_modem *md, unsigned int stop_type);
++void md_cd_release_unused(struct ccci_modem *md);
+ int md_cd_soft_power_off(struct ccci_modem *md, unsigned int mode);
+ int md_cd_soft_power_on(struct ccci_modem *md, unsigned int mode);
+ int md_cd_let_md_go(struct ccci_modem *md);
