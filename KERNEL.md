@@ -87,3 +87,28 @@ three sensors that this phone does not have; they have no driver here.
 
 ECHO limits the CPU to 1092 MHz where the HT17 Pro table allows 1248 MHz at the
 same voltage; the port follows ECHO.
+
+## Linux 4.9
+
+For Android 13 ([LINEAGE20.md](LINEAGE20.md)). The base is the port of [ReMeizu](https://github.com/ReMeizu) for the Meizu
+M5c (Linux 4.9.188), which has the same processor.
+
+    scripts/setup_kernel49.sh           # source + patches/kernel49-*
+    export TREE=m5c-4.9
+    scripts/kmake.sh k49 V4701_FR1_defconfig && scripts/kmake.sh k49 Image.gz-dtb
+    scripts/save_kernel49.sh            # after changes: writes the patches again
+
+`patches/kernel49-1-drivers-from-3.18.patch.xz` holds three drivers in the version the stock system expects: Mali r12p1,
+Wi-Fi (gen2) and the secure world. `patches/kernel49-2-echo-moon.patch` is everything else: display, touch, cameras, flash,
+light sensor, accelerometer, battery and charger of this phone, and the interfaces of the stock drivers.
+
+LineageOS 18.1 also starts on it and served as the test system: display, Wi-Fi, Bluetooth, graphics, encryption, sensors,
+sleep, charging, cameras, video and vibration worked.
+
+Two options of the Meizu kernel must stay off here: `CONFIG_MTK_WDT_DIAG_HARD` and `FORGE_M5C_BOOTGUARD`. The first one
+writes to a partition that holds the factory calibration on the ECHO Moon.
+
+Linux 4.9 stops the kernel when a driver reads the memory of a program without the functions meant for it
+(`CONFIG_ARM64_SW_TTBR0_PAN`), which 3.18 did not notice. The video encoder did that, and the phone restarted at each
+recording. Corrected are the encoder, a setting of the idle states and a command of the Wi-Fi driver; others may be left.
+A crash of this kind shows `Accessing user space memory outside uaccess.h routines` in `/proc/last_kmsg`.
