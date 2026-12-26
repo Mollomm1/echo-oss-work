@@ -1,0 +1,5 @@
+r_dir_file(hal_audio_default, sysfs_switch)
+allow hal_audio_default proc_ged:file rw_file_perms;
+allow hal_audio_default proc_uptime:file r_file_perms;
+allow hal_audio_default sysfs_chip:file r_file_perms;
+mtk_nvram_client(hal_audio_default)

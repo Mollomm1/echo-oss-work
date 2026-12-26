@@ -1,0 +1,3 @@
+# The start formats an empty /cache too (fstab.mt6735). Android expects that only of /data.
+allow e2fs cache_block_device:blk_file rw_file_perms;
+allowxperm e2fs cache_block_device:blk_file ioctl { BLKSECDISCARD BLKDISCARD BLKPBSZGET BLKDISCARDZEROES BLKROGET };

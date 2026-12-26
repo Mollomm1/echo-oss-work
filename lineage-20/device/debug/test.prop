@@ -1,0 +1,6 @@
+# Test builds only: no sound at all, and adb without a question on the screen
+ro.audio.silent=1
+ro.adb.secure=0
+persist.sys.usb.config=adb
+# adb as root
+ro.secure=0

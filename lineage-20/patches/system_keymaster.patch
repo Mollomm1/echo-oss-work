@@ -1,0 +1,24 @@
+diff --git a/legacy_support/keymaster_passthrough_operation.h b/legacy_support/keymaster_passthrough_operation.h
+index 29c0372..2e65d45 100644
+--- a/legacy_support/keymaster_passthrough_operation.h
++++ b/legacy_support/keymaster_passthrough_operation.h
+@@ -47,7 +47,18 @@ template <typename KeymasterDeviceType> class KeymasterPassthroughOperation : pu
+                             AuthorizationSet* output_params) override {
+         keymaster_key_param_set_t out_params = {};
+         keymaster_error_t rc;
+-        rc = km_device_->begin(km_device_, purpose(), &key_blob_, &input_params, &out_params,
++        // The Microtrust key service learns the algorithm only from these parameters, and reads them
++        // correctly only if it comes first. Without it, the service crashes at the first update and the
++        // caller waits forever. Apps send it that way, vold does not send it.
++        AuthorizationSet in_params;
++        keymaster_algorithm_t algorithm;
++        if (authorizations().GetTagValue(TAG_ALGORITHM, &algorithm)) {
++            in_params.push_back(TAG_ALGORITHM, algorithm);
++        }
++        for (const auto& param : input_params) {
++            if (param.tag != KM_TAG_ALGORITHM || in_params.empty()) in_params.push_back(param);
++        }
++        rc = km_device_->begin(km_device_, purpose(), &key_blob_, &in_params, &out_params,
+                                &operation_handle_);
+         if (rc == KM_ERROR_OK && output_params) output_params->Reinitialize(out_params);
+         keymaster_free_param_set(&out_params);

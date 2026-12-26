@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Check whether the stock files find all their libraries and symbols in an 18.1 system image.
+"""Check whether the stock files find all their libraries and symbols in a system image of 18.1 or 20.
 
-usage: check_symbols18.py <system directory of LineageOS 18.1> <vendor tree made by extract_blobs18.py>
+usage: check_symbols18.py <system directory of LineageOS> <vendor tree made by extract_blobs18.py>
 
 The stock files live in the linker namespace "stock7": they see /vendor/lib*/stock7, /vendor/lib* and a few
-libraries of Android 11 (SHARED in extract_blobs18.py), and nothing else.
+libraries of the installed Android (SHARED in extract_blobs18.py), and nothing else.
 """
 import os
 import re
@@ -17,6 +17,8 @@ from check_symbols import ROOT, elf
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, 'extract_blobs18.py')) as f:
     SHARED = set(re.findall(r"'([^']+\.so)'", re.search(r'SHARED = \{(.*?)\}', f.read(), re.S)[1]))
+if os.path.isfile(os.path.join(sys.argv[2], 'proprietary/vendor/lib/libcam.sensors.so')):
+    SHARED.add('libcamera_metadata.so')  # version 20
 
 
 def find(name, wide):
@@ -56,7 +58,7 @@ def main():
         seen, queue, lost = {p}, [p], []
         while queue:
             q = queue.pop(0)
-            # libraries of Android 11 find their own dependencies
+            # libraries of the installed Android find their own dependencies
             for n in () if os.path.basename(q) in SHARED and q != p else elf(q)[1]:
                 t = find(n, e[0])
                 if not t:

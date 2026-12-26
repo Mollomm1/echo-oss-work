@@ -1,0 +1,140 @@
+diff --git a/contents/configuration/legacy.cc b/contents/configuration/legacy.cc
+index b857a3d..91a1ffb 100644
+--- a/contents/configuration/legacy.cc
++++ b/contents/configuration/legacy.cc
+@@ -30,9 +30,13 @@ android::linkerconfig::modules::Configuration CreateLegacyConfiguration(
+   ctx.SetCurrentLinkerConfigType(LinkerConfigType::Legacy);
+ 
+   sections.emplace_back(BuildLegacySection(ctx));
++  sections.emplace_back(BuildStockSection(ctx));
+   sections.emplace_back(BuildPostInstallSection(ctx));
+ 
+   const std::vector<DirToSection> kDirToSection = {
++      // Stock programs use the libraries of the Android they were built for
++      {"/system/vendor/bin/stock7", "stock7"},
++      {"/vendor/bin/stock7", "stock7"},
+       // All binaries gets the same configuration 'legacy'
+       {"/system", "legacy"},
+       {Var("SYSTEM_EXT"), "legacy"},
+diff --git a/contents/include/linkerconfig/namespacebuilder.h b/contents/include/linkerconfig/namespacebuilder.h
+index cdf17cc..7116a6b 100644
+--- a/contents/include/linkerconfig/namespacebuilder.h
++++ b/contents/include/linkerconfig/namespacebuilder.h
+@@ -33,6 +33,8 @@ typedef modules::Namespace NamespaceBuilder(const Context& ctx);
+ NamespaceBuilder BuildSystemDefaultNamespace;
+ NamespaceBuilder BuildSphalNamespace;
+ NamespaceBuilder BuildRsNamespace;
++modules::Namespace BuildStockNamespace(const Context& ctx,
++                                       const std::string& name);
+ NamespaceBuilder BuildVendorDefaultNamespace;
+ NamespaceBuilder BuildSystemNamespace;
+ NamespaceBuilder BuildVndkInSystemNamespace;
+diff --git a/contents/include/linkerconfig/sectionbuilder.h b/contents/include/linkerconfig/sectionbuilder.h
+index 4930c74..51b712d 100644
+--- a/contents/include/linkerconfig/sectionbuilder.h
++++ b/contents/include/linkerconfig/sectionbuilder.h
+@@ -43,6 +43,7 @@ SectionBuilder BuildVendorSection;
+ SectionBuilder BuildProductSection;
+ SectionBuilder BuildUnrestrictedSection;
+ SectionBuilder BuildLegacySection;
++SectionBuilder BuildStockSection;
+ SectionBuilder BuildPostInstallSection;
+ SectionBuilder BuildRecoverySection;
+ SectionBuilder BuildIsolatedSection;
+diff --git a/contents/namespace/stock.cc b/contents/namespace/stock.cc
+new file mode 100644
+index 0000000..1533811
+--- /dev/null
++++ b/contents/namespace/stock.cc
+@@ -0,0 +1,39 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++// Namespace for the stock drivers of phones that never had a separate vendor
++// partition. They were built for an older Android and keep using its libraries,
++// which are in /vendor/${LIB}/stock7. Only the C library, logging and the OpenGL
++// front end of the process are shared with the rest of the system, and the library
++// for camera settings: Android 8 changed their format.
++
++#include "linkerconfig/common.h"
++#include "linkerconfig/namespacebuilder.h"
++
++using android::linkerconfig::modules::Namespace;
++
++namespace {
++// Keep in sync with SHARED in scripts/extract_blobs18.py
++const std::vector<std::string> kSharedLibs = {
++    "liblog.so", "libstdc++.so",       "libz.so",
++    "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so",
++    "libcamera_metadata.so",
++};
++}  // namespace
++
++namespace android {
++namespace linkerconfig {
++namespace contents {
++Namespace BuildStockNamespace(const Context& ctx, const std::string& name) {
++  Namespace ns(name, /*is_isolated=*/false, /*is_visible=*/true);
++  ns.AddSearchPath("/vendor/${LIB}/stock7");
++  ns.AddSearchPath("/vendor/${LIB}");
++  ns.AddSearchPath("/vendor/${LIB}/egl");
++  ns.AddSearchPath("/vendor/${LIB}/hw");
++  ns.GetLink(ctx.GetSystemNamespaceName()).AddSharedLib(kSharedLibs);
++  return ns;
++}
++}  // namespace contents
++}  // namespace linkerconfig
++}  // namespace android
+diff --git a/contents/section/apexdefault.cc b/contents/section/apexdefault.cc
+index 5d21b51..942c353 100644
+--- a/contents/section/apexdefault.cc
++++ b/contents/section/apexdefault.cc
+@@ -75,6 +75,10 @@ Section BuildApexDefaultSection(Context& ctx, const ApexInfo& apex_info) {
+     namespaces.emplace_back(BuildApexDefaultNamespace(ctx, apex_info));
+   }
+   namespaces.emplace_back(BuildApexPlatformNamespace(ctx));
++  if (android::linkerconfig::modules::IsLegacyDevice()) {
++    // libvndksupport loads the stock drivers into it
++    namespaces.emplace_back(BuildStockNamespace(ctx, "stock7"));
++  }
+ 
+   // Vendor APEXes can use libs provided by "vendor"
+   // and Product APEXes can use libs provided by "product"
+diff --git a/contents/section/legacy.cc b/contents/section/legacy.cc
+index 0a53a13..619e428 100644
+--- a/contents/section/legacy.cc
++++ b/contents/section/legacy.cc
+@@ -32,6 +32,8 @@ Section BuildLegacySection(Context& ctx) {
+   std::vector<Namespace> namespaces;
+ 
+   namespaces.emplace_back(BuildSystemDefaultNamespace(ctx));
++  // libvndksupport loads the stock drivers into it
++  namespaces.emplace_back(BuildStockNamespace(ctx, "stock7"));
+ 
+   std::set<std::string> visible_apexes;
+ 
+@@ -44,6 +46,23 @@ Section BuildLegacySection(Context& ctx) {
+ 
+   return BuildSection(ctx, "legacy", std::move(namespaces), visible_apexes);
+ }
++
++// Programs of the stock system, in /vendor/bin/stock7
++Section BuildStockSection(Context& ctx) {
++  ctx.SetCurrentSection(SectionType::Vendor);
++  std::vector<Namespace> namespaces;
++
++  namespaces.emplace_back(BuildStockNamespace(ctx, "default"));
++  namespaces.emplace_back(BuildSystemNamespace(ctx));
++
++  return BuildSection(ctx,
++                      "stock7",
++                      std::move(namespaces),
++                      {
++                          "com.android.art",
++                          "com.android.runtime",
++                      });
++}
+ }  // namespace contents
+ }  // namespace linkerconfig
+ }  // namespace android

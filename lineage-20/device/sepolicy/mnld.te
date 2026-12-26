@@ -1,0 +1,23 @@
+# GPS
+type mnld, domain;
+type mnld_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(mnld)
+
+allow mnld gps_device:chr_file rw_file_perms;
+allow mnld sysfs_gps:dir r_dir_perms;
+allow mnld sysfs_gps:file rw_file_perms;
+allow mnld gps_data_file:dir create_dir_perms;
+allow mnld gps_data_file:{ file sock_file fifo_file } create_file_perms;
+allow mnld hal_gnss_default:unix_dgram_socket sendto;
+get_prop(mnld, wmt_prop)
+mtk_nvram_client(mnld)
+
+# Predicted orbits of the satellites from MediaTek's server, for a faster first position
+net_domain(mnld)
+allow mnld system_file:file lock;
+
+# Properties for its own library, such as the kind of clock
+set_prop(mnld, mtk_gps_prop)
+
+# Debug logs on the memory card, which nothing needs
+dontaudit mnld mnt_sdcard_file:lnk_file read;

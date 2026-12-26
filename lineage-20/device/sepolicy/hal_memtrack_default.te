@@ -1,0 +1,4 @@
+r_dir_file(hal_memtrack_default, debugfs_gpu_memory)
+
+# Every program that uses shared graphics memory looks for its own entry here
+allow domain debugfs_gpu_memory:dir search;

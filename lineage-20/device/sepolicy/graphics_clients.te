@@ -1,0 +1,9 @@
+# Programs that draw with the Mali driver
+mtk_gpu_use({ appdomain -isolated_app })
+mtk_gpu_use(bootanim)
+mtk_gpu_use(surfaceflinger)
+mtk_gpu_use(system_server)
+
+mtk_image_use(surfaceflinger)
+allow surfaceflinger proc_gpufreq:dir r_dir_perms;
+allow surfaceflinger proc_gpufreq:file r_file_perms;

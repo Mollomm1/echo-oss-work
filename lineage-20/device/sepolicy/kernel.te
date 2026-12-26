@@ -1,0 +1,2 @@
+# The Wi-Fi driver reads its calibration data itself
+mtk_nvdata_read(kernel)

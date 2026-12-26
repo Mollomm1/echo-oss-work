@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The chip looks for known networks by itself while the phone sleeps. Without this, Wi-Fi only connects while the
+         screen is on. -->
+    <bool translatable="false" name="config_wifi_background_scan_support">true</bool>
+</resources>

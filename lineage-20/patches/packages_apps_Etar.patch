@@ -1,0 +1,14 @@
+diff --git a/app/src/main/java/com/android/calendar/DayView.java b/app/src/main/java/com/android/calendar/DayView.java
+index 0a564d1..84108a8 100644
+--- a/app/src/main/java/com/android/calendar/DayView.java
++++ b/app/src/main/java/com/android/calendar/DayView.java
+@@ -2511,7 +2511,8 @@ public class DayView extends View implements View.OnCreateContextMenuListener,
+     private void drawHours(Rect r, Canvas canvas, Paint p) {
+         setupHourTextPaint(p);
+         int totCellHeight =  mCellHeight + HOUR_GAP;
+-        int hourStep = (mHoursTextHeight + totCellHeight - 1)/ totCellHeight;
++        // never 0, or the loop below does not end
++        int hourStep = Math.max(1, (mHoursTextHeight + totCellHeight - 1)/ totCellHeight);
+         int i = mFirstHour;
+         if (   (mFirstHourOffset < mHoursTextHeight / 2)
+             && (mAlldayHeight == 0)

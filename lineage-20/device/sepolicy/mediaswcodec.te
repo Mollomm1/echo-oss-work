@@ -1,0 +1,2 @@
+# The software decoders write into picture buffers through the stock gralloc, which opens ion for writing
+allow mediaswcodec ion_device:chr_file w_file_perms;

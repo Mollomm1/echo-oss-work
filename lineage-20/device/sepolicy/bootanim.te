@@ -1,0 +1,2 @@
+# looks for an animation of the user
+dontaudit bootanim system_data_file:dir search;

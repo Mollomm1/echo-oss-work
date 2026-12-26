@@ -1,0 +1,11 @@
+// "default" in the name: scripts and libhardware tell our own libraries from the stock ones by it
+cc_library_shared {
+    name: "lights.echo.default",
+    stem: "lights.default",
+    relative_install_path: "hw",
+    vendor: true,
+    srcs: ["lights.c"],
+    header_libs: ["libhardware_headers"],
+    shared_libs: ["liblog"],
+    cflags: ["-Wall", "-Werror", "-Wno-unused-parameter"],
+}

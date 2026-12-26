@@ -1,0 +1,11 @@
+allow vendor_init { proc_dirty proc_wdk }:file w_file_perms;
+
+# The stock services expect their folders outside of /data/vendor
+allow vendor_init { gps_data_file teei_data_file thermal_manager_data_file }:dir { create_dir_perms relabelto relabelfrom };
+allow vendor_init system_data_file:dir { add_name write };
+allow vendor_init nvram_data_file:lnk_file create;
+
+# vendor.prop and the .rc files
+set_prop(vendor_init, mtk_prop)
+set_prop(vendor_init, soter_prop)
+set_prop(vendor_init, wmt_prop)

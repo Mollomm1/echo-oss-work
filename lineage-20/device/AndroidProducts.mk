@@ -1,0 +1,2 @@
+PRODUCT_MAKEFILES := $(LOCAL_DIR)/lineage_V4701_FR1.mk
+COMMON_LUNCH_CHOICES := lineage_V4701_FR1-userdebug lineage_V4701_FR1-user

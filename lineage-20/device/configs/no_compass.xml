@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- handheld_core_hardware.xml announces a compass, this phone has none -->
+<permissions>
+    <unavailable-feature name="android.hardware.sensor.compass" />
+</permissions>

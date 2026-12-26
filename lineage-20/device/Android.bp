@@ -1,0 +1,11 @@
+// The kernels of Android's virtual machines are not downloaded (lineage-20/local_manifest.xml): this phone cannot run
+// virtual machines and the build does not make them. It only insists that the names exist.
+filegroup {
+    name: "kernel_prebuilts-5.10-arm64",
+    srcs: ["Android.bp"],
+}
+
+filegroup {
+    name: "kernel_prebuilts-5.10-x86_64",
+    srcs: ["Android.bp"],
+}

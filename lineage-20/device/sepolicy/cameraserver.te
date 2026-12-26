@@ -1,0 +1,2 @@
+# It hands the camera driver buffers that it reserves with the stock graphics driver
+mtk_gpu_use(cameraserver)

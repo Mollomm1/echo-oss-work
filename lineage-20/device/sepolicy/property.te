@@ -1,0 +1,11 @@
+vendor_restricted_prop(mtk_gps_prop)
+vendor_restricted_prop(mtk_hwc_prop)
+vendor_restricted_prop(mtk_pq_prop)
+vendor_restricted_prop(nvram_prop)
+vendor_restricted_prop(soter_prop)
+vendor_restricted_prop(wmt_prop)
+
+# What the stock libraries ask for: the platform and its features (vendor.prop). They run in almost every program,
+# the graphics driver for example.
+vendor_restricted_prop(mtk_prop)
+get_prop(domain, mtk_prop)

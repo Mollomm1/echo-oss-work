@@ -1,0 +1,17 @@
+# Types with the names of the stock policy, where there was one
+type adc_device, dev_type;
+type gps_device, dev_type;
+type stpbt_device, dev_type;
+type sw_sync_device, dev_type;
+type teei_client_device, dev_type;
+type teei_config_device, dev_type;
+type teei_fp_device, dev_type;
+type teei_rpmb_device, dev_type;
+type teei_vfs_device, dev_type;
+type ut_keymaster_device, dev_type;
+type wmt_device, dev_type;
+
+# Partitions
+type nvdata_device, dev_type;
+type nvram_device, dev_type;
+type protect_block_device, dev_type;

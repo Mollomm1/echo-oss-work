@@ -1,0 +1,19 @@
+diff --git a/linker/linker_main.cpp b/linker/linker_main.cpp
+index 73947e1..68b820c 100644
+--- a/linker/linker_main.cpp
++++ b/linker/linker_main.cpp
+@@ -454,6 +454,14 @@ static ElfW(Addr) linker_main(KernelArgumentBlock& args, const char* exe_to_load
+ 
+   std::vector<android_namespace_t*> namespaces = init_default_namespaces(exe_info.path.c_str());
+ 
++  // The stock programs, and the services that load stock drivers, are treated like programs for
++  // Android 7: later versions stop a program for mistakes that were tolerated then (MediaTek's
++  // mnld destroys a mutex twice, the camera waits twice for the end of a thread). This phone has no
++  // vendor partition. It has to be here, because reading the configuration sets the version too.
++  if (exe_info.path.compare(0, 19, "/system/vendor/bin/") == 0) {
++    set_application_target_sdk_version(24);
++  }
++
+   if (!si->prelink_image()) __linker_cannot_link(g_argv[0]);
+ 
+   // add somain to global group

@@ -1,0 +1,4 @@
+# vold would like to trim all partitions now and then. It has no business in those with the calibration data.
+dontaudit vold { nvdata_file protect_f_data_file protect_s_data_file }:dir read;
+# this phone has no second set of system partitions
+dontaudit vold hal_bootctl_hwservice:hwservice_manager find;
