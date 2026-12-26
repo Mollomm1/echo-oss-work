@@ -147,11 +147,6 @@ service thermal_manager /vendor/bin/stock7/thermal_manager
     group system
     oneshot
 
-service thermald /vendor/bin/stock7/thermald
-    class main
-    user system
-    group system
-
 # Wi-Fi, Bluetooth and GPS share one chip: load its firmware, then switch the Wi-Fi part on. Android 11 would
 # leave that to a Wi-Fi HAL, which this chip does not have.
 service wmt_loader /vendor/bin/stock7/wmt_loader

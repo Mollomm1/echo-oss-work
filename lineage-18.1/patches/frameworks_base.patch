@@ -1,0 +1,15 @@
+diff --git a/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java b/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java
+index 453b9773..9fbeaae5 100644
+--- a/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java
++++ b/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java
+@@ -4227,6 +4227,10 @@ class AppWidgetServiceImpl extends IAppWidgetService.Stub implements WidgetBacku
+             final SparseArray<String> uids = new SparseArray<>();
+             for (int i = widgets.size() - 1; i >= 0; i--) {
+                 final Widget widget = widgets.get(i);
++                if (widget.provider == null) {
++                    // the host has asked for an id, but not chosen a widget for it yet
++                    continue;
++                }
+                 final ProviderId providerId = widget.provider.id;
+                 uids.put(providerId.uid, providerId.componentName.getPackageName());
+             }

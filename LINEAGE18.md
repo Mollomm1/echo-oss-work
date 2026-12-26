@@ -24,18 +24,23 @@ First started and tested on 2026-12-23, encryption and SELinux enforcement added
 | GPS | the receiver answers; indoors it sees no satellites, never tried outdoors |
 | Proximity sensor | not tried with an object |
 | Charging while switched off | battery picture; holding POWER starts the phone |
-| Deep sleep | works, about 11 mA with Wi-Fi connected; see "Standby" |
+| Deep sleep | works, 4 % of the battery in a night with Wi-Fi connected; see "Standby" |
 | USB OTG, microSD, Wi-Fi hotspot | not tested |
 | Modem (SIM, calls, mobile data) | not supported; there is no dialer and no SMS app |
 | Fingerprint reader | no driver |
 | FM radio, protected video (Widevine) | left out |
 | SELinux | enforcing, no domain left permissive; see "SELinux" |
+| Overheating | warning at 57 °C, orderly shutdown before the kernel cuts the power; see "Heat" |
 | Encryption of /data | works (file-based, keys protected by the secure world and the PIN); see "Encryption" |
 
 12800 random inputs in ten apps (`monkey`), 8400 of them on a kernel with memory checks, ended without a crash
-of the system or a warning of the kernel. The home screen app crashed once, when it was left while it was
-placing its first widget; it restarts by itself. The music app stops when its question for storage access is
-cancelled. Both are mistakes of these apps, not of the port.
+of the system or a warning of the kernel. They found two mistakes of LineageOS itself, which are corrected here:
+
+- The home screen crashed when it was left while it was placing its first widget: the widget service of Android stumbled
+  over a widget that has a number, but is not chosen yet (`lineage-18.1/patches/frameworks_base.patch`).
+- The music app crashed when its question for the microphone (visualizer) went away without an answer, and when it was
+  opened without access to the storage. A missing answer to its question for the storage counted as a yes, and rotating
+  the phone during that question led to an empty screen (`lineage-18.1/patches/packages_apps_Eleven.patch`).
 
 Builds are signed with the public test keys of Android.
 
@@ -105,9 +110,9 @@ start without enforcement, add `androidboot.selinux=permissive` with `scripts/bo
 
 ## Standby
 
-Measured over 20 minutes without the cable, connected to a home network, with the charge counter of the power chip:
-**11 mA**, which is about six days with the 1800 mAh battery. The first version of 18.1 needed 94 mA (19 hours). A whole
-night has not been measured yet. Three things were wrong:
+Measured over a night without the cable, connected to a home network: **from 100 to 96 % in 10 hours 38 minutes**, which is
+5 to 7 mA of the 1800 mAh battery. A test of 20 minutes with the charge counter of the power chip gave 11 mA. The first
+version of 18.1 needed 94 mA in the same test (19 hours). Three things were wrong:
 
 - **Wi-Fi woke the phone about once a second.** Android tells the driver through `wpa_supplicant` when the screen goes
   off, but the part that passes this on (`lineage-18.1/device/wifi`) was missing. Now the chip itself drops what a
@@ -122,6 +127,23 @@ night has not been measured yet. Three things were wrong:
 The first two are in `patches/kernel-5-sleep.patch`. To see what wakes the phone, look for `[SPM] wake up by` in `dmesg`:
 `CONN2AP` is Wi-Fi or Bluetooth, `EINT` the clock or a button. `debug_flag = 0x9f` means that the deepest sleep was
 reached. With the USB cable connected the phone never sleeps; use adb over Wi-Fi.
+
+## Heat
+
+The kernel slows the processor down from 66 °C and limits the charging from 40 °C on the board. If that is not enough, it
+cuts the power: at 117 °C (processor), 95 °C (board) or 60 °C (battery). Android did not know any of these temperatures. The
+stock program `thermald` only told an app that the stock system has, so it is gone. `lineage-18.1/device/thermal` is a
+temperature service for Android 11 instead:
+
+| Sensor | Warning on the screen | Android switches the phone off |
+|---|---|---|
+| Processor | - | 100 °C, like the stock system |
+| Board, next to the processor | 57 °C | 75 °C |
+| Battery | - | 58 °C |
+
+It needs three readings in a row before it switches the phone off, and does not wake a sleeping phone. `dumpsys
+thermalservice` shows the temperatures. With all four cores at full load for eight minutes, the screen on and the
+cable in, the board reached 40 °C and the processor 50 °C; at rest they had 27 and 29 °C.
 
 ## Test builds
 

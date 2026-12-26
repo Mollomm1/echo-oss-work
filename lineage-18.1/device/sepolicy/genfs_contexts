@@ -30,6 +30,7 @@ genfscon sysfs /devices/virtual/gpsdrv/gps      u:object_r:sysfs_gps:s0
 genfscon sysfs /devices/virtual/misc/hwmsensor  u:object_r:sysfs_sensor:s0
 genfscon sysfs /devices/virtual/misc/m_acc_misc u:object_r:sysfs_sensor:s0
 genfscon sysfs /devices/virtual/misc/m_alsps_misc u:object_r:sysfs_sensor:s0
+genfscon sysfs /devices/virtual/thermal         u:object_r:sysfs_thermal:s0
 # "atag,devinfo"
 genfscon sysfs /firmware/devicetree/base/chosen/atag u:object_r:sysfs_chip:s0
 

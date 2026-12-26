@@ -81,7 +81,7 @@ PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
 # The stock programs, and the services that load stock drivers, are treated like programs for Android 7: later
 # versions stop a program for mistakes that were tolerated then (mnld destroys a mutex twice).
 STOCK_PROGRAMS := $(addprefix stock7/, fuelgauged mnld nvram_agent_binder nvram_daemon pq teei_daemon thermal_manager \
-    thermald wmt_launcher wmt_loader)
+    wmt_launcher wmt_loader)
 STOCK_PROGRAMS += $(addprefix hw/android.hardware., audio.service bluetooth@1.0-service camera.provider@2.4-service \
     gatekeeper@1.0-service gnss@1.0-service graphics.allocator@2.0-service graphics.composer@2.1-service \
     keymaster@3.0-service light@2.0-service media.omx@1.0-service memtrack@1.0-service sensors@1.0-service \

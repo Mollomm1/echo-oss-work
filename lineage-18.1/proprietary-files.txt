@@ -12,7 +12,6 @@ vendor/bin/pq
 vendor/bin/teei_daemon
 vendor/thh/soter.raw
 vendor/bin/thermal_manager
-vendor/bin/thermald
 vendor/bin/wmt_launcher
 vendor/bin/wmt_loader
 vendor/etc/.tp/.ht120.mtc

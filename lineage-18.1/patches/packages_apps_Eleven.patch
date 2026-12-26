@@ -1,0 +1,175 @@
+diff --git a/src/org/lineageos/eleven/ui/activities/BaseActivity.java b/src/org/lineageos/eleven/ui/activities/BaseActivity.java
+index 474ddb9..9bacf4f 100644
+--- a/src/org/lineageos/eleven/ui/activities/BaseActivity.java
++++ b/src/org/lineageos/eleven/ui/activities/BaseActivity.java
+@@ -110,6 +110,12 @@ public abstract class BaseActivity extends AppCompatActivity implements ServiceC
+ 
+     private Drawable mActionBarBackground;
+ 
++    /**
++     * Whether {@link #init} was called, which is not before the permissions are granted
++     */
++    private boolean mReady = false;
++    private boolean mStarted = false;
++
+     /**
+      * Called when all requirements (like permissions) are satisfied and we are ready
+      * to initialize the app.
+@@ -141,6 +147,16 @@ public abstract class BaseActivity extends AppCompatActivity implements ServiceC
+                 ContextCompat.getColor(this, R.color.background_color));
+         // Initialize the bottom action bar
+         initBottomActionBar();
++
++        mReady = true;
++        if (mStarted) {
++            // the permissions were granted after onStart()
++            connect();
++        }
++    }
++
++    protected boolean isReady() {
++        return mReady;
+     }
+ 
+     public boolean isInitialized() {
+@@ -195,6 +211,13 @@ public abstract class BaseActivity extends AppCompatActivity implements ServiceC
+     protected void onStart() {
+         super.onStart();
+ 
++        mStarted = true;
++        if (mReady) {
++            connect();
++        }
++    }
++
++    private void connect() {
+         // Bind Eleven's service
+         mToken = MusicUtils.bindToService(this, this);
+ 
+@@ -216,6 +239,8 @@ public abstract class BaseActivity extends AppCompatActivity implements ServiceC
+     protected void onStop() {
+         super.onStop();
+ 
++        mStarted = false;
++
+         // Unbind from the service
+         MusicUtils.unbindFromService(mToken);
+         mToken = null;
+diff --git a/src/org/lineageos/eleven/ui/activities/HomeActivity.java b/src/org/lineageos/eleven/ui/activities/HomeActivity.java
+index da91f58..7ec5d46 100644
+--- a/src/org/lineageos/eleven/ui/activities/HomeActivity.java
++++ b/src/org/lineageos/eleven/ui/activities/HomeActivity.java
+@@ -82,6 +82,7 @@ public class HomeActivity extends SlidingPanelActivity implements
+     public static final int EQUALIZER = 2;
+ 
+     private Bundle mSavedInstanceState;
++    private boolean mRequestingPermissions = false;
+ 
+     private String mKey;
+     private boolean mLoadedBaseFragment = false;
+@@ -100,11 +101,14 @@ public class HomeActivity extends SlidingPanelActivity implements
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+ 
+-        mSavedInstanceState = savedInstanceState;
++        // a state from before the permission was granted has no fragments to restore
++        if (savedInstanceState != null && savedInstanceState.containsKey(STATE_KEY_BASE_FRAGMENT)) {
++            mSavedInstanceState = savedInstanceState;
++        }
+         mRootView = getWindow().getDecorView();
+ 
+         if (!needRequestStoragePermission()) {
+-            init(savedInstanceState);
++            init(mSavedInstanceState);
+         }
+     }
+ 
+@@ -161,7 +165,9 @@ public class HomeActivity extends SlidingPanelActivity implements
+     @Override
+     protected void onSaveInstanceState(@NonNull Bundle outState) {
+         super.onSaveInstanceState(outState);
+-        outState.putBoolean(STATE_KEY_BASE_FRAGMENT, mTopLevelActivity);
++        if (isReady()) {
++            outState.putBoolean(STATE_KEY_BASE_FRAGMENT, mTopLevelActivity);
++        }
+     }
+ 
+     public Fragment getTopFragment() {
+@@ -185,6 +191,12 @@ public class HomeActivity extends SlidingPanelActivity implements
+     protected void onNewIntent(Intent intent) {
+         super.onNewIntent(intent);
+ 
++        if (!isReady()) {
++            // init() looks at it once the permission is granted
++            setIntent(intent);
++            return;
++        }
++
+         // parse intent to ascertain whether the intent is inter UI communication
+         boolean intentHandled = parseIntentForFragment(intent);
+         // since this activity is marked 'singleTop' (launch mode), an existing activity instance
+@@ -510,6 +522,10 @@ public class HomeActivity extends SlidingPanelActivity implements
+     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                            @NonNull int[] grantResults) {
+         if (requestCode == PERMISSION_REQUEST_STORAGE) {
++            if (grantResults.length == 0 && mRequestingPermissions) {
++                // the question is still open, from before the screen was rotated
++                return;
++            }
+             if (checkPermissionGrantResults(grantResults)) {
+                 init(mSavedInstanceState);
+             } else {
+@@ -540,7 +556,9 @@ public class HomeActivity extends SlidingPanelActivity implements
+                     permissionArray[i] = permissionList.get(i);
+                 }
+ 
++                mRequestingPermissions = true;
+                 requestPermissions(permissionArray, PERMISSION_REQUEST_STORAGE);
++                mRequestingPermissions = false;
+             }
+         }
+ 
+@@ -548,6 +566,10 @@ public class HomeActivity extends SlidingPanelActivity implements
+     }
+ 
+     private boolean checkPermissionGrantResults(int[] grantResults) {
++        if (grantResults.length == 0) {
++            // the question went away without an answer
++            return false;
++        }
+         for (int result : grantResults) {
+             if (result != PackageManager.PERMISSION_GRANTED) {
+                 return false;
+diff --git a/src/org/lineageos/eleven/ui/activities/SettingsActivity.java b/src/org/lineageos/eleven/ui/activities/SettingsActivity.java
+index 8cf507e..800ab5e 100644
+--- a/src/org/lineageos/eleven/ui/activities/SettingsActivity.java
++++ b/src/org/lineageos/eleven/ui/activities/SettingsActivity.java
+@@ -191,9 +191,13 @@ public class SettingsActivity extends AppCompatActivity {
+         @Override
+         public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                                @NonNull int[] grantResults) {
+-            if (requestCode == PreferenceUtils.PERMISSION_REQUEST_RECORD_AUDIO) {
++            if (requestCode == PreferenceUtils.PERMISSION_REQUEST_RECORD_AUDIO
++                    && grantResults.length == 0) {
++                // the question went away without an answer
++                mShowVisualizer.setChecked(false);
++            } else if (requestCode == PreferenceUtils.PERMISSION_REQUEST_RECORD_AUDIO) {
+                 boolean showRationale = shouldShowRequestPermissionRationale(permissions[0]);
+-                if (grantResults.length == 0 || grantResults[0] != PERMISSION_GRANTED) {
++                if (grantResults[0] != PERMISSION_GRANTED) {
+                     mShowVisualizer.setChecked(false);
+                     if (!showRationale) {
+                         new AlertDialog.Builder(getContext())
+diff --git a/src/org/lineageos/eleven/ui/activities/SlidingPanelActivity.java b/src/org/lineageos/eleven/ui/activities/SlidingPanelActivity.java
+index 4be2f6a..9beedb9 100644
+--- a/src/org/lineageos/eleven/ui/activities/SlidingPanelActivity.java
++++ b/src/org/lineageos/eleven/ui/activities/SlidingPanelActivity.java
+@@ -189,7 +189,7 @@ public abstract class SlidingPanelActivity extends BaseActivity {
+ 
+         // recreate activity if blur preference has changed to apply changes
+         final boolean useBlur = PreferenceUtils.getInstance(this).getUseBlur();
+-        if (mUseBlur != useBlur) {
++        if (isReady() && mUseBlur != useBlur) {
+             recreate();
+         }
+     }
