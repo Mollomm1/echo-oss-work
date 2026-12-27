@@ -304,5 +304,4 @@
   <remove-project name="platform/tools/tradefederation/prebuilts" />
   <remove-project name="platform/tools/trebuchet" />
   <remove-project name="toolchain/benchmark" />
-  <remove-project name="toolchain/pgo-profiles" />
 </manifest>

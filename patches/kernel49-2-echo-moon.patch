@@ -3177,10 +3177,10 @@ index 000000000..ba147c462
 +};
 diff --git a/arch/arm64/configs/V4701_FR1_defconfig b/arch/arm64/configs/V4701_FR1_defconfig
 new file mode 100644
-index 000000000..656e5c579
+index 000000000..a6b017e21
 --- /dev/null
 +++ b/arch/arm64/configs/V4701_FR1_defconfig
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,368 @@
 +CONFIG_LOCALVERSION="-arm64"
 +# CONFIG_LOCALVERSION_AUTO is not set
 +# CONFIG_FHANDLE is not set
@@ -3351,6 +3351,7 @@ index 000000000..656e5c579
 +CONFIG_USB_MTK_HDRC=y
 +CONFIG_MTK_MUSB_QMU_SUPPORT=y
 +CONFIG_USB_MTK_OTG=y
++CONFIG_MTK_PERFMGR_TOUCH_BOOST=y
 +CONFIG_MTK_MEMCFG=y
 +CONFIG_MTPROF=y
 +CONFIG_ANDROID_DEFAULT_SETTING=y
@@ -12004,6 +12005,66 @@ index 506a5bced..a4bcd8f7f 100644
  		if (psBridgePackageKM->i32OutBufferSize > 0)
  		{
  			if (0 != ged_copy_to_user(psBridgePackageKM->pvParamOut, pvOut, psBridgePackageKM->i32OutBufferSize))
+diff --git a/drivers/misc/mediatek/gpu/gpu_mali/mali_midgard/mali-r7p0/drivers/gpu/arm/midgard/platform/mt6735/mtk_config_platform.c b/drivers/misc/mediatek/gpu/gpu_mali/mali_midgard/mali-r7p0/drivers/gpu/arm/midgard/platform/mt6735/mtk_config_platform.c
+index 054ff556c..bbb30ae3e 100755
+--- a/drivers/misc/mediatek/gpu/gpu_mali/mali_midgard/mali-r7p0/drivers/gpu/arm/midgard/platform/mt6735/mtk_config_platform.c
++++ b/drivers/misc/mediatek/gpu/gpu_mali/mali_midgard/mali-r7p0/drivers/gpu/arm/midgard/platform/mt6735/mtk_config_platform.c
+@@ -56,6 +56,7 @@ void __iomem  *clk_mfgcfg_base_addr;
+ #include "mtk_common.h"
+ 
+ #include "ged_dvfs.h"
++#include <mt-plat/mtk_gpu_utility.h>
+ 
+ #define HARD_RESET_AT_POWER_OFF 1
+ 
+@@ -82,6 +83,7 @@ static int pm_callback_power_on(struct kbase_device *kbdev)
+ 	int ret;
+ #endif
+ 
++	unsigned int boost_idx;
+ 	unsigned int code;
+ 	struct mtk_config *config;
+ 
+@@ -158,6 +160,10 @@ if (0x321 == code) {
+ #endif /* CONFIG_MTK_CLKMGR */
+ 	}
+ 
++	/* A boost that was requested while the GPU was off could not be applied */
++	if (mtk_get_custom_boost_gpu_freq(&boost_idx) &&
++	    boost_idx < g_power_off_gpu_freq_idx)
++		g_power_off_gpu_freq_idx = boost_idx;
+ 	mt_gpufreq_target(g_power_off_gpu_freq_idx);
+ 	current_gpu_freq_idx = mt_gpufreq_get_cur_freq_index();
+ 	if( current_gpu_freq_idx > g_power_off_gpu_freq_idx)
+@@ -170,7 +176,6 @@ if (0x321 == code) {
+ /*-----------------------------------------------------------------------------
+ 		Macro
+ -----------------------------------------------------------------------------*/
+-#define DELAY_LOOP_COUNT    100000
+ #define MFG_DEBUG_SEL        0x3
+ #define MFG_BUS_IDLE_BIT    (1 << 2)
+ 
+@@ -185,7 +190,6 @@ static void pm_callback_power_off(struct kbase_device *kbdev)
+ 	unsigned int uiCurrentFreqCount;
+ 
+ 	volatile int polling_count = 100000;
+-	volatile int i = 0;
+ 	unsigned int code;
+ 
+ 	struct mtk_config *config;
+@@ -200,11 +204,7 @@ static void pm_callback_power_off(struct kbase_device *kbdev)
+ 	}
+ 
+ 	/// 1. Delay 0.01ms before power off
+-	for (i=0; i < DELAY_LOOP_COUNT;i++);
+-	if (DELAY_LOOP_COUNT != i)
+-	{
+-		pr_warn("[MALI] power off delay error!\n");
+-	}
++	udelay(10);
+ 
+ 	/// 2. Polling the MFG_DEBUG_REG for checking GPU IDLE before MTCMOS power off (0.1ms)
+ 	MFG_WRITE32(0x3, MFG_DEBUG_CTRL_REG);
 diff --git a/drivers/misc/mediatek/imgsensor/v4701/Makefile b/drivers/misc/mediatek/imgsensor/v4701/Makefile
 new file mode 100644
 index 000000000..2ee436e3b
@@ -23492,6 +23553,518 @@ index 000000000..17367ee89
 +V4701_PANEL(hx8394f_guoxian, hx8394f_auo4p7hd_guoxian_v4701, false);
 +V4701_PANEL(otm1287_boyi, otm1287_boe4p7hd_boyi_v4701, false);
 +V4701_PANEL(fl11281_huayu, fl11281_auo4p7hd_huayu_v4701, true);
+diff --git a/drivers/misc/mediatek/performance/tchbst/Makefile b/drivers/misc/mediatek/performance/tchbst/Makefile
+index 17b5369ee..d036e0b36 100644
+--- a/drivers/misc/mediatek/performance/tchbst/Makefile
++++ b/drivers/misc/mediatek/performance/tchbst/Makefile
+@@ -15,6 +15,6 @@ obj-y += tchbst_main.o
+ 
+ obj-$(CONFIG_MTK_FPSGO) += user/
+ 
+-#ifeq ($(CONFIG_MTK_PERFMGR_TOUCH_BOOST),y)
++ifeq ($(CONFIG_MTK_PERFMGR_TOUCH_BOOST),y)
+ obj-y += kernel/
+-#endif # CONFIG_MTK_PERFMGR_TOUCH_BOOST
++endif # CONFIG_MTK_PERFMGR_TOUCH_BOOST
+diff --git a/drivers/misc/mediatek/performance/tchbst/kernel/ktch.c b/drivers/misc/mediatek/performance/tchbst/kernel/ktch.c
+index 4562d8de4..ff6d722a6 100644
+--- a/drivers/misc/mediatek/performance/tchbst/kernel/ktch.c
++++ b/drivers/misc/mediatek/performance/tchbst/kernel/ktch.c
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (C) 2015 MediaTek Inc.
++ * Copyright (C) 2017 MediaTek Inc.
+  *
+  * This program is free software: you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 as
+@@ -11,391 +11,161 @@
+  * GNU General Public License for more details.
+  */
+ 
+-#define pr_fmt(fmt) "[ktch]"fmt
++/*
++ * Touch boost for the MT6735 family.
++ *
++ * With nothing to do, one core at 221 MHz is running and the GPU is at its
++ * lowest clock. The governors notice an animation only after it has started,
++ * and the core control takes cores away again while it is still running. So:
++ * from the first touch until hold_ms after the last sign of the finger (the
++ * animation usually goes on after it is lifted) all cores are online and CPU
++ * and GPU run at their highest clocks. Limits for heat and a low battery are
++ * applied after these floors and win.
++ */
+ 
+-#include <linux/proc_fs.h>
+-#include <linux/seq_file.h>
+-#include <linux/string.h>
+-#include <linux/notifier.h>
+-#include <linux/slab.h>
+-#include <linux/kthread.h>
+ #include <linux/input.h>
++#include <linux/jiffies.h>
++#include <linux/module.h>
++#include <linux/slab.h>
++#include <linux/workqueue.h>
+ 
+-#include "tchbst.h"
+ #include <mach/mt_lbc.h>
+-#include "boost_ctrl.h"
+-#include "mtk_perfmgr_internal.h"
+-
+-
+-
+-#define MAX_CORE (8)
+-#define MAX_FREQ (20000000)
+-#define TARGET_CORE (-1)
+-#define TARGET_FREQ (1183000)
+-
+-struct boost {
+-	spinlock_t touch_lock;
+-	wait_queue_head_t wq;
+-	struct task_struct *thread;
+-	int touch_event;
+-	atomic_t event;
+-};
+-
+-/*--------------------------------------------*/
+-
+-static struct boost ktchboost;
+-
+-static int ktch_mgr_enable = 1;
+-static int ktch_mgr_core = 1;
+-static int ktch_mgr_freq = 1;
+-static int ktch_mgr_clstr = 1;
+-
+-/*--------------------FUNCTION----------------*/
+-int ktch_get_target_core(void)
+-{
+-	return TARGET_CORE;
+-}
+-
+-int ktch_get_target_freq(void)
+-{
+-	return TARGET_FREQ;
+-}
+-
+-void set_freq(int enable, int core, int freq)
+-{
+-	struct ppm_limit_data freq_to_set[perfmgr_clusters];
+-	int i, targetclu;
+-
+-	targetclu = get_min_clstr_cap();
+-
+-	for (i = 0 ; i < perfmgr_clusters ; i++) {
+-		freq_to_set[i].min = -1;
+-		freq_to_set[i].max = -1;
+-	}
+-
+-	if (enable)
+-		freq_to_set[targetclu].min = freq;
+-
+-	update_userlimit_cpu_freq(PPM_KIR_FBC,
+-			perfmgr_clusters, freq_to_set);
+-}
+-
+-static int ktchboost_thread(void *ptr)
+-{
+-	int event, core, freq;
+-	unsigned long flags;
+-
+-	set_user_nice(current, -10);
+-
+-	while (!kthread_should_stop()) {
+-
+-		while (!atomic_read(&ktchboost.event))
+-			wait_event(ktchboost.wq, atomic_read(&ktchboost.event));
+-		atomic_dec(&ktchboost.event);
+-
+-		spin_lock_irqsave(&ktchboost.touch_lock, flags);
+-		event = ktchboost.touch_event;
+-		core = ktch_mgr_core;
+-		freq = ktch_mgr_freq;
+-		spin_unlock_irqrestore(&ktchboost.touch_lock, flags);
+-		pr_debug("ktchboost_thread\n");
+-		set_freq(event, core, freq);
+-
+-	}
+-	return 0;
+-}
+-
+-static ssize_t perfmgr_tb_enable_write(struct file *filp, const char *ubuf,
+-		size_t cnt, loff_t *data)
+-{
+-	char buf[64];
+-	unsigned long val;
+-	int ret;
+-	unsigned long flags;
+-
+-	if (cnt >= sizeof(buf))
+-		return -EINVAL;
+-
+-	if (copy_from_user(buf, ubuf, cnt))
+-		return -EFAULT;
+-	buf[cnt] = 0;
+-	ret = kstrtoul(buf, 10, &val);
+-	if (ret < 0)
+-		return ret;
+-
+-	if (val > 1)
+-		return -1;
+-
+-	spin_lock_irqsave(&ktchboost.touch_lock, flags);
+-	ktch_mgr_enable = val;
+-	spin_unlock_irqrestore(&ktchboost.touch_lock, flags);
+-
+-	return cnt;
+-}
+-
+-static int perfmgr_tb_enable_show(struct seq_file *m, void *v)
+-{
+-	if (m)
+-		seq_printf(m, "%d\n", ktch_mgr_enable);
+-	return 0;
+-}
+-
+-static int perfmgr_tb_enable_open(struct inode *inode, struct file *file)
+-{
+-	return single_open(file, perfmgr_tb_enable_show, inode->i_private);
+-}
+-
+-static const struct file_operations perfmgr_tb_enable_fops = {
+-	.open = perfmgr_tb_enable_open,
+-	.write = perfmgr_tb_enable_write,
+-	.read = seq_read,
+-	.llseek = seq_lseek,
+-	.release = single_release,
+-};
+-
+-static ssize_t perfmgr_tb_core_write(struct file *filp, const char *ubuf,
+-		size_t cnt, loff_t *data)
+-{
+-	char buf[64];
+-	unsigned long val;
+-	int ret;
+-	unsigned long flags;
+-
+-	if (cnt >= sizeof(buf))
+-		return -EINVAL;
++#include <mt-plat/mtk_gpu_utility.h>
+ 
+-	if (copy_from_user(buf, ubuf, cnt))
+-		return -EFAULT;
+-	buf[cnt] = 0;
+-	ret = kstrtoul(buf, 10, &val);
+-	if (ret < 0)
+-		return ret;
+-
+-	if (val > MAX_CORE)
+-		return -1;
++#include "tchbst.h"
+ 
+-	spin_lock_irqsave(&ktchboost.touch_lock, flags);
+-	ktch_mgr_core = val;
+-	spin_unlock_irqrestore(&ktchboost.touch_lock, flags);
++static unsigned int hold_ms = 1000;
++module_param(hold_ms, uint, 0644);
++MODULE_PARM_DESC(hold_ms, "time after the last touch, 0: no boost");
++static int cores;	/* set to all of them in init_ktch() */
++module_param(cores, int, 0644);
++static int cpu_khz = 1092000;
++module_param(cpu_khz, int, 0644);
++static unsigned int gpu_level;
++module_param(gpu_level, uint, 0644);
++MODULE_PARM_DESC(gpu_level, "0: highest clock");
+ 
+-	return cnt;
+-}
++static struct workqueue_struct *boost_wq;
++static unsigned long last_input;
++static atomic_t boosted = ATOMIC_INIT(0);
+ 
+-static int perfmgr_tb_core_show(struct seq_file *m, void *v)
++static void boost_set(bool on)
+ {
+-	if (m)
+-		seq_printf(m, "%d\n", ktch_mgr_core);
+-	return 0;
+-}
++	struct ppm_limit_data freq = { on ? cpu_khz : -1, -1 };
++	struct ppm_limit_data core = { on ? cores : -1, -1 };
+ 
+-static int perfmgr_tb_core_open(struct inode *inode, struct file *file)
+-{
+-	return single_open(file, perfmgr_tb_core_show, inode->i_private);
++	update_userlimit_cpu_freq(PPM_KIR_FBC, 1, &freq);
++	mtk_custom_boost_gpu_freq(on ? gpu_level : UINT_MAX);
++	update_userlimit_cpu_core(PPM_KIR_FBC, 1, &core);
+ }
+ 
+-static const struct file_operations perfmgr_tb_core_fops = {
+-	.open = perfmgr_tb_core_open,
+-	.write = perfmgr_tb_core_write,
+-	.read = seq_read,
+-	.llseek = seq_lseek,
+-	.release = single_release,
+-};
++static void boost_end(struct work_struct *work);
++static DECLARE_DELAYED_WORK(end_work, boost_end);
+ 
+-static ssize_t perfmgr_tb_freq_write(struct file *filp, const char *ubuf,
+-		size_t cnt, loff_t *data)
++static void boost_start(struct work_struct *work)
+ {
+-	char buf[64];
+-	unsigned long val;
+-	int ret;
+-	unsigned long flags;
+-
+-	if (cnt >= sizeof(buf))
+-		return -EINVAL;
+-
+-	if (copy_from_user(buf, ubuf, cnt))
+-		return -EFAULT;
+-	buf[cnt] = 0;
+-	ret = kstrtoul(buf, 10, &val);
+-	if (ret < 0)
+-		return ret;
+-
+-	if (val > MAX_FREQ)
+-		return -1;
+-
+-	spin_lock_irqsave(&ktchboost.touch_lock, flags);
+-	ktch_mgr_freq = val;
+-	spin_unlock_irqrestore(&ktchboost.touch_lock, flags);
+-
+-	return cnt;
++	boost_set(true);
++	queue_delayed_work(boost_wq, &end_work, msecs_to_jiffies(hold_ms));
+ }
++static DECLARE_WORK(start_work, boost_start);
+ 
+-static int perfmgr_tb_freq_show(struct seq_file *m, void *v)
++static void boost_end(struct work_struct *work)
+ {
+-	if (m)
+-		seq_printf(m, "%d\n", ktch_mgr_freq);
+-	return 0;
+-}
+-
+-static int perfmgr_tb_freq_open(struct inode *inode, struct file *file)
+-{
+-	return single_open(file, perfmgr_tb_freq_show, inode->i_private);
+-}
++	unsigned long end = READ_ONCE(last_input) + msecs_to_jiffies(hold_ms);
+ 
+-static const struct file_operations perfmgr_tb_freq_fops = {
+-	.open = perfmgr_tb_freq_open,
+-	.write = perfmgr_tb_freq_write,
+-	.read = seq_read,
+-	.llseek = seq_lseek,
+-	.release = single_release,
+-};
+-static int perfmgr_tb_clstr_show(struct seq_file *m, void *v)
+-{
+-	if (m)
+-		seq_printf(m, "%d\n", ktch_mgr_clstr);
+-	return 0;
+-}
+-
+-static int perfmgr_tb_clstr_open(struct inode *inode, struct file *file)
+-{
+-	return single_open(file, perfmgr_tb_clstr_show, inode->i_private);
++	if (time_before(jiffies, end)) {
++		queue_delayed_work(boost_wq, &end_work, end - jiffies);
++		return;
++	}
++	boost_set(false);
++	atomic_set(&boosted, 0);
+ }
+ 
+-static const struct file_operations perfmgr_tb_clstr_fops = {
+-	.open = perfmgr_tb_clstr_open,
+-	.read = seq_read,
+-	.llseek = seq_lseek,
+-	.release = single_release,
+-};
+-static void dbs_input_event(struct input_handle *handle, unsigned int type,
+-		unsigned int code, int value)
++static void ktch_event(struct input_handle *handle, unsigned int type,
++		       unsigned int code, int value)
+ {
+-	unsigned long flags;
+-
+-	if (!ktch_mgr_enable)
++	/* touches and movements; keys only when pressed */
++	if (!hold_ms || !(type == EV_ABS || (type == EV_KEY && value)))
+ 		return;
+ 
+-	if ((type == EV_KEY) && (code == BTN_TOUCH)) {
+-		pr_debug("input cb, type:%d, code:%d, value:%d\n",
+-				type, code, value);
+-		spin_lock_irqsave(&ktchboost.touch_lock, flags);
+-		ktchboost.touch_event = value;
+-		spin_unlock_irqrestore(&ktchboost.touch_lock, flags);
+-
+-		atomic_inc(&ktchboost.event);
+-		wake_up(&ktchboost.wq);
+-	}
++	WRITE_ONCE(last_input, jiffies);
++	if (!atomic_xchg(&boosted, 1))
++		queue_work(boost_wq, &start_work);
+ }
+ 
+-static int dbs_input_connect(struct input_handler *handler,
+-		struct input_dev *dev,
+-		const struct input_device_id *id)
++static int ktch_connect(struct input_handler *handler, struct input_dev *dev,
++			const struct input_device_id *id)
+ {
+ 	struct input_handle *handle;
+ 	int error;
+ 
+-	handle = kzalloc(sizeof(struct input_handle), GFP_KERNEL);
+-
++	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
+ 	if (!handle)
+ 		return -ENOMEM;
+-
+ 	handle->dev = dev;
+ 	handle->handler = handler;
+-	handle->name = "perfmgr";
++	handle->name = "touch_boost";
+ 
+ 	error = input_register_handle(handle);
+-
+ 	if (error)
+-		goto err2;
+-
++		goto err_free;
+ 	error = input_open_device(handle);
+-
+ 	if (error)
+-		goto err1;
+-
++		goto err_unregister;
+ 	return 0;
+-err1:
++
++err_unregister:
+ 	input_unregister_handle(handle);
+-err2:
++err_free:
+ 	kfree(handle);
+ 	return error;
+ }
+ 
+-static void dbs_input_disconnect(struct input_handle *handle)
++static void ktch_disconnect(struct input_handle *handle)
+ {
+ 	input_close_device(handle);
+ 	input_unregister_handle(handle);
+ 	kfree(handle);
+ }
+ 
+-static const struct input_device_id dbs_ids[] = {
+-	{.driver_info = 1},
+-	{},
++/* The touch panel and the power key, not the sensors (which report EV_ABS) */
++static const struct input_device_id ktch_ids[] = {
++	{
++		.flags = INPUT_DEVICE_ID_MATCH_KEYBIT,
++		.keybit = { [BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH) },
++	},
++	{
++		.flags = INPUT_DEVICE_ID_MATCH_KEYBIT,
++		.keybit = { [BIT_WORD(KEY_POWER)] = BIT_MASK(KEY_POWER) },
++	},
++	{ },
+ };
+ 
+-static struct input_handler dbs_input_handler = {
+-	.event = dbs_input_event,
+-	.connect = dbs_input_connect,
+-	.disconnect = dbs_input_disconnect,
+-	.name = "cpufreq_ond",
+-	.id_table = dbs_ids,
++static struct input_handler ktch_handler = {
++	.event = ktch_event,
++	.connect = ktch_connect,
++	.disconnect = ktch_disconnect,
++	.name = "touch_boost",
++	.id_table = ktch_ids,
+ };
+ 
+-/*--------------------INIT------------------------*/
+-
+ int init_ktch(struct proc_dir_entry *parent)
+ {
+-	struct proc_dir_entry *ktch_root = NULL;
+-	struct proc_dir_entry *tbe_dir, *tbc_dir, *tbf_dir, *tbclstr_dir;
+-	int handle;
+-
+-	pr_debug("init_ktch_touch\n");
+-
+-	ktch_mgr_core = ktch_get_target_core();
+-	ktch_mgr_freq = ktch_get_target_freq();
+-	ktch_mgr_clstr = perfmgr_clusters;
+-
+-	/*create kernel touch root file*/
+-	ktch_root = proc_mkdir("kernel", parent);
+-
+-	if (!ktch_root)
+-		pr_debug("ktch_root not create\n");
+-	/* touch */
+-	tbe_dir = proc_create("tb_enable", 0644, ktch_root,
+-			&perfmgr_tb_enable_fops);
+-	if (!tbe_dir)
+-		pr_debug("tbe_dir not create\n");
+-	tbc_dir = proc_create("tb_core", 0644, ktch_root,
+-			&perfmgr_tb_core_fops);
+-	if (!tbc_dir)
+-		pr_debug("tbc_dir not create\n");
+-
+-	tbf_dir = proc_create("tb_freq", 0644, ktch_root,
+-			&perfmgr_tb_freq_fops);
+-	if (!tbf_dir)
+-		pr_debug("tbf_dir not create\n");
+-	tbclstr_dir = proc_create("tb_clstr", 0644, ktch_root,
+-			&perfmgr_tb_clstr_fops);
+-	if (!tbclstr_dir)
+-		pr_debug("tbclstr_dir not create\n");
+-
+-	spin_lock_init(&ktchboost.touch_lock);
+-	init_waitqueue_head(&ktchboost.wq);
+-	atomic_set(&ktchboost.event, 0);
+-	ktchboost.thread = (struct task_struct *)kthread_run(ktchboost_thread,
+-			&ktchboost, "touch_boost");
+-	if (IS_ERR(ktchboost.thread))
+-		return -EINVAL;
+-
+-	handle = input_register_handler(&dbs_input_handler);
+-
+-	return 0;
++	/* the core control refuses more than there are */
++	cores = num_possible_cpus();
++	boost_wq = alloc_ordered_workqueue("touch_boost", WQ_HIGHPRI);
++	if (!boost_wq)
++		return -ENOMEM;
++	return input_register_handler(&ktch_handler);
+ }
+ 
+ int ktch_suspend(void)
+ {
+-	/*pr_debug(TAG"perfmgr_touch_suspend\n");*/
+-
+-	set_freq(0, 0, 0);
+-
++	if (boost_wq && atomic_read(&boosted)) {
++		flush_work(&start_work);
++		cancel_delayed_work_sync(&end_work);
++		boost_set(false);
++		atomic_set(&boosted, 0);
++	}
+ 	return 0;
+ }
 diff --git a/drivers/misc/mediatek/power/mt6735/charging_hw_fan5405.c b/drivers/misc/mediatek/power/mt6735/charging_hw_fan5405.c
 index af7192211..1b39164e5 100644
 --- a/drivers/misc/mediatek/power/mt6735/charging_hw_fan5405.c

@@ -8,6 +8,7 @@
 #        JOBS=n   parallel jobs (default 10)
 #        VARIANT=user|userdebug|eng (default userdebug)
 #        ECHO_TEST_BUILD=true   silent, and back to the bootloader when Android does not start
+#        ANDROID_PGO_INSTRUMENT=hwui   libhwui that records a usage profile (LINEAGE20.md, "Speed")
 # "installclean" as a goal does only that; run it on its own before the build that makes a release zip ("bacon"),
 # otherwise system and vendor can get different build stamps and Android shows a warning at every start
 set -e
@@ -22,7 +23,7 @@ docker run --rm --name lineage20-build --memory "${MEM}m" --memory-swap "$((MEM 
   -v "$S:/src" -v "$O:/out" -e OUT_DIR=/out -e HOME=/tmp/home -e USER=builder \
   -v "$R/lineage-20/device:/src/device/echo/V4701_FR1:ro" -v "$V:/src/vendor/echo/V4701_FR1:ro" \
   -v "$R/out/lineage-passwd:/etc/passwd:ro" \
-  -e ALLOW_MISSING_DEPENDENCIES=true -e LC_ALL=C -e ECHO_TEST_BUILD="$ECHO_TEST_BUILD" \
+  -e ALLOW_MISSING_DEPENDENCIES=true -e LC_ALL=C -e ECHO_TEST_BUILD="$ECHO_TEST_BUILD" -e ANDROID_PGO_INSTRUMENT="$ANDROID_PGO_INSTRUMENT" \
   -e _JAVA_OPTIONS="-Xmx3g" -e NINJA_HIGHMEM_NUM_JOBS=1 \
   echo-twrp bash -c '
     set -e

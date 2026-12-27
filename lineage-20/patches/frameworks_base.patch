@@ -1,0 +1,139 @@
+diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
+index ad9aa6cd..afcf27f5 100644
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -619,7 +619,11 @@ cc_library {
+             version_script: "libhwui.map.txt",
+         },
+     },
+-    afdo: true,
++    pgo: {
++        instrumentation: true,
++        profile_file: "hwui/hwui.profdata",
++        benchmarks: ["hwui"],
++    },
+ }
+ 
+ cc_library_static {
+diff --git a/packages/SystemUI/res/values/dimens.xml b/packages/SystemUI/res/values/dimens.xml
+index ceebab2b..5f065214 100644
+--- a/packages/SystemUI/res/values/dimens.xml
++++ b/packages/SystemUI/res/values/dimens.xml
+@@ -463,6 +463,9 @@
+     <!-- Height of status bar in split shade mode - visible only on large screens -->
+     <dimen name="large_screen_shade_header_height">48dp</dimen>
+     <dimen name="large_screen_shade_header_min_height">@dimen/qs_header_row_min_height</dimen>
++    <!-- Expanded quick settings header: two rows of qs_header_row_min_height and one of
++         new_qs_header_non_clickable_element_height -->
++    <dimen name="shade_header_expanded_height">120dp</dimen>
+     <dimen name="large_screen_shade_header_left_padding">@dimen/qs_horizontal_margin</dimen>
+ 
+     <!-- The top margin of the panel that holds the list of notifications.
+diff --git a/packages/SystemUI/res/xml/qqs_header.xml b/packages/SystemUI/res/xml/qqs_header.xml
+index 00a0444a..bd43c174 100644
+--- a/packages/SystemUI/res/xml/qqs_header.xml
++++ b/packages/SystemUI/res/xml/qqs_header.xml
+@@ -28,7 +28,6 @@
+             android:layout_height="@dimen/large_screen_shade_header_min_height"
+             app:layout_constraintStart_toStartOf="@id/begin_guide"
+             app:layout_constraintTop_toTopOf="parent"
+-            app:layout_constraintBottom_toBottomOf="parent"
+             app:layout_constraintEnd_toStartOf="@id/date"
+             app:layout_constraintHorizontal_bias="0"
+             app:layout_constraintHorizontal_chainStyle="packed"
+@@ -61,8 +60,8 @@
+             app:layout_constraintHeight_min="@dimen/new_qs_header_non_clickable_element_height"
+             app:layout_constraintStart_toEndOf="@id/date"
+             app:layout_constraintEnd_toStartOf="@id/batteryRemainingIcon"
+-            app:layout_constraintTop_toTopOf="parent"
+-            app:layout_constraintBottom_toBottomOf="parent"
++            app:layout_constraintTop_toTopOf="@id/clock"
++            app:layout_constraintBottom_toBottomOf="@id/clock"
+             app:layout_constraintHorizontal_bias="1"
+             app:layout_constraintHorizontal_chainStyle="packed"
+             />
+@@ -76,8 +75,8 @@
+             app:layout_constraintHeight_min="@dimen/new_qs_header_non_clickable_element_height"
+             app:layout_constraintStart_toEndOf="@id/statusIcons"
+             app:layout_constraintEnd_toEndOf="@id/end_guide"
+-            app:layout_constraintTop_toTopOf="parent"
+-            app:layout_constraintBottom_toBottomOf="parent"
++            app:layout_constraintTop_toTopOf="@id/clock"
++            app:layout_constraintBottom_toBottomOf="@id/clock"
+             app:layout_constraintHorizontal_bias="1"
+             app:layout_constraintHorizontal_chainStyle="packed"
+             />
+@@ -105,7 +104,6 @@
+             app:layout_constraintStart_toEndOf="@id/date"
+             app:layout_constraintEnd_toEndOf="@id/end_guide"
+             app:layout_constraintTop_toTopOf="parent"
+-            app:layout_constraintBottom_toBottomOf="parent"
+             app:layout_constraintHorizontal_bias="1"
+         />
+     </Constraint>
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt b/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt
+index fb7c5c2e..eed2e596 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt
++++ b/packages/SystemUI/src/com/android/systemui/shade/NotificationsQSContainerController.kt
+@@ -18,7 +18,6 @@ package com.android.systemui.shade
+ 
+ import android.view.View
+ import android.view.ViewGroup
+-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+ import android.view.WindowInsets
+ import androidx.annotation.VisibleForTesting
+ import androidx.constraintlayout.widget.ConstraintSet
+@@ -63,6 +62,7 @@ class NotificationsQSContainerController @Inject constructor(
+     private var isQSCustomizerAnimating = false
+ 
+     private var largeScreenShadeHeaderHeight = 0
++    private var shadeHeaderExpandedHeight = 0
+     private var largeScreenShadeHeaderActive = false
+     private var notificationsBottomMargin = 0
+     private var scrimShadeBottomMargin = 0
+@@ -146,6 +146,8 @@ class NotificationsQSContainerController @Inject constructor(
+                 R.dimen.notification_panel_margin_bottom)
+         largeScreenShadeHeaderHeight =
+                 resources.getDimensionPixelSize(R.dimen.large_screen_shade_header_height)
++        shadeHeaderExpandedHeight =
++                resources.getDimensionPixelSize(R.dimen.shade_header_expanded_height)
+         panelMarginHorizontal = resources.getDimensionPixelSize(
+                 R.dimen.notification_panel_margin_horizontal)
+         topMargin = if (largeScreenShadeHeaderActive) {
+@@ -245,7 +247,9 @@ class NotificationsQSContainerController @Inject constructor(
+         if (largeScreenShadeHeaderActive) {
+             constraintSet.constrainHeight(R.id.split_shade_status_bar, largeScreenShadeHeaderHeight)
+         } else {
+-            constraintSet.constrainHeight(R.id.split_shade_status_bar, WRAP_CONTENT)
++            // Always as high as in the expanded state. With WRAP_CONTENT the height changes with
++            // the expansion, and the MotionLayout solves its constraints again in every frame.
++            constraintSet.constrainHeight(R.id.split_shade_status_bar, shadeHeaderExpandedHeight)
+         }
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
+index a6b88370..dd694957 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
++++ b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
+@@ -120,6 +120,10 @@ constructor(
+             }
+     }
+ 
++    private val expandedClockScale: Float
++        get() =
++            header.getConstraintSet(QS_HEADER_CONSTRAINT).getConstraint(R.id.clock).transform.scaleX
++
+     private lateinit var iconManager: StatusBarIconController.TintedIconManager
+     private lateinit var carrierIconSlots: List<String>
+     private lateinit var qsCarrierGroupController: QSCarrierGroupController
+@@ -309,7 +313,9 @@ constructor(
+             v.pivotX = newPivot
+             v.pivotY = v.height.toFloat() / 2
+ 
+-            qsCarrierGroup.setPaddingRelative((v.width * v.scaleX).toInt(), 0, 0, 0)
++            // Use the final scale during the expansion: every new padding is a new layout pass
++            val scale = if (largeScreenActive) v.scaleX else expandedClockScale
++            qsCarrierGroup.setPaddingRelative((v.width * scale).toInt(), 0, 0, 0)
+         }
+ 
+         dumpManager.registerDumpable(this)

@@ -14,7 +14,7 @@ First started on 2026-12-26. There is no release yet.
 | Cameras (both), photo and video | work through the new camera interface; video is 720p in MPEG-4 with sound, about 25 frames/s in a dark room |
 | Video playback | H.264 up to 1080p, HEVC and VP9 up to 720p in hardware without dropped frames; software decoding works too: VP9 1080p drops up to 3 % of the frames, AV1 480p about 10 % |
 | Screen recording | works |
-| Wi-Fi | finds networks; joining one is not tested |
+| Wi-Fi | works: joins a network, internet access without lost packets |
 | Bluetooth | starts; no device connected yet |
 | Accelerometer, light sensor, proximity sensor, temperatures | deliver data |
 | Speaker, headset | playback runs, tested muted only |
@@ -24,7 +24,8 @@ First started on 2026-12-26. There is no release yet.
 | SELinux | enforcing, no domain left permissive |
 | Standby | works: with the screen off the phone was awake for a few seconds in 15 minutes. With the cable plugged in it stays awake; the stock battery driver is written that way |
 | File transfer over USB (MTP) | the computer sees the phone |
-| Touch, picture on the real screen, buttons, sound | not judged by a person yet |
+| Touch, picture on the real screen | work |
+| Buttons, sound | not judged by a person yet |
 | Charging while switched off, headset buttons, Bluetooth sound | not tested yet |
 | Modem (SIM, calls, mobile data), GPS | not supported |
 | Fingerprint reader, FM radio, protected video (Widevine) | left out |
@@ -83,6 +84,27 @@ linker namespace of their own. Android 13 still has the same layout for phones w
   an error; this chip does not know all of them.
 - **Wi-Fi**: the build does not find the variant of `lib_driver_cmd_echo` with control flow checks, so it is named in
   `BoardConfig.mk`. With the other one `wpa_supplicant` aborts.
+
+## Speed
+
+Pulling down the notifications and the quick settings used to stutter. Measured with simulated movements on the touch
+panel, 58 % of the frames came in time, and only 20 % while the quick settings unfolded; now it is 86 % and 67 %. The
+rest is computing time for drawing, spread over many places. Three changes:
+
+- **Touch boost** (`drivers/misc/mediatek/performance/tchbst/kernel/ktch.c` in the 4.9 kernel): with nothing to do, the
+  phone runs on one or two cores and the lowest GPU clock, and MediaTek's core control took cores away again in the middle
+  of a movement. From a touch until one second after the last one, all cores are on and CPU and GPU run at their highest
+  clock. Limits for heat and a low battery still win. `/sys/module/ktch/parameters/hold_ms` sets the time, 0 switches
+  the boost off. A boost for the GPU was also lost when the GPU was switched off at that moment
+  (`mtk_config_platform.c`).
+- **Header of the quick settings** (`frameworks_base.patch`): its height followed the finger, so its whole layout was
+  computed again for every frame. It now has the height of the unfolded state from the start.
+- **Usage profile for the drawing library** (`frameworks_base.patch`, `external_skia.patch`, `lineage-20/device/pgo`):
+  the compiler knows which parts of hwui and Skia are used often, which saves about 14 % of the computing time per frame.
+
+To record the profile again, build `libhwui` with `ANDROID_PGO_INSTRUMENT=hwui`, add a call of
+`__llvm_profile_write_file()` to it (for example in `RenderProxy::dumpGraphicsMemory`, which `dumpsys gfxinfo` runs), use
+the phone with this library, and merge the `.profraw` files with `llvm-profdata merge`.
 
 ## Credits
 

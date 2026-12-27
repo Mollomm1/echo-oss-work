@@ -89,3 +89,6 @@ BOARD_PROPERTY_OVERRIDES_SPLIT_ENABLED := true
 TARGET_VENDOR_PROP := $(DEVICE_PATH)/vendor.prop
 # not with the vendor properties: init refuses ro.adb.secure and ro.audio.silent from there
 TARGET_PRODUCT_PROP := $(if $(filter true,$(ECHO_TEST_BUILD)),$(DEVICE_PATH)/debug/test.prop)
+
+# Usage profile of the drawing library (hwui with Skia), recorded on this phone: see LINEAGE20.md, "Speed"
+PGO_ADDITIONAL_PROFILE_DIRS := $(DEVICE_PATH)/pgo
