@@ -5,7 +5,7 @@ graphics, camera, audio, video, sensors and the secure world are still those of 
 
 ## State
 
-First started on 2026-12-26. There is no release yet.
+First started on 2026-12-26. Test version of 2026-12-27: [release](https://github.com/Mollomm1/echo-oss-work/releases/tag/lineage-20.0-20261227).
 
 | Part | State |
 |---|---|
